@@ -1,0 +1,1 @@
+export default { site: "https://fixture.test", server: { metrics: true }, navigation: { viewTransitions: true }, redirects: [{ source: "/old/[slug]", destination: "/posts/[slug]", permanent: true }] };

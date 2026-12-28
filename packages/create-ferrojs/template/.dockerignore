@@ -1,0 +1,6 @@
+node_modules
+.ferro
+.git
+.env
+.env.*
+!.env.example

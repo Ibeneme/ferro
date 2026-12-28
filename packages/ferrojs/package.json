@@ -1,0 +1,20 @@
+{
+  "name": "ferrojs",
+  "version": "0.2.0",
+  "description": "A React framework with a Rust server. Ship less, feel instant.",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/Ibeneme/ferro.git", "directory": "packages/ferrojs" },
+  "keywords": ["react", "framework", "rust", "ssr", "vite"],
+  "type": "module",
+  "bin": { "ferrojs": "bin/ferrojs.js" },
+  "types": "./index.d.ts",
+  "exports": {
+    ".": { "types": "./index.d.ts", "default": "./src/index.js" },
+    "./island": "./src/island.js",
+    "./package.json": "./package.json"
+  },
+  "files": ["bin", "src", "index.d.ts", "README.md", "LICENSE"],
+  "engines": { "node": ">=22.12" },
+  "dependencies": { "@vitejs/plugin-react": "^6.4.0", "vite": "^8.4.6" },
+  "peerDependencies": { "react": "^19.2.0", "react-dom": "^19.2.0" }
+}

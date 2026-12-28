@@ -1,0 +1,51 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
+      - run: npm ci
+      - run: cargo build --release --locked
+      - run: cargo test --release --locked
+      - run: node --test tests/unit.test.mjs tests/build-errors.test.mjs tests/docs.test.mjs
+      - if: ${{ !cancelled() }}
+        run: node --test tests/production.test.mjs
+      - if: ${{ !cancelled() }}
+        run: node --test tests/dev.test.mjs
+      - if: ${{ !cancelled() }}
+        run: node scripts/pack.mjs --local
+      - run: node tests/smoke.mjs release/create-ferrojs-*.tgz release/ferrojs-*.tgz
+        shell: bash
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: npm ci
+      - run: cargo build --release --locked
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test

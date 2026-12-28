@@ -1,0 +1,18 @@
+.card {
+  padding: 1.5rem;
+  border: 1px solid #d6d3d1;
+  border-radius: 0.75rem;
+  background: white;
+  line-height: 1.6;
+}
+
+.card a {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.title {
+  margin-bottom: 0.5rem;
+  font-size: 1.125rem;
+  font-weight: 600;
+}

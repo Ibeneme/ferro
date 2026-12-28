@@ -1,7 +1,15 @@
 node_modules/
 target/
 target-spike
+.ferro/
 .env
 .env.*
 !.env.example
 .DS_Store
+tests/.tmp/
+test-results/
+playwright-report/
+packages/ferrojs/bin/*-*/
+*.tgz
+/release/
+!/tests/fixture/.env.*

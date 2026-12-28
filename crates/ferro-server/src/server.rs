@@ -1,0 +1,721 @@
+//! The HTTP server: limits, security checks, routing, caching and dispatch to workers.
+use crate::{
+    Body, BoxError, Response,
+    assets::{Assets, accepts, etag_matches},
+    cache::{Entry, HtmlCache, Outcome, Rendered, compressible_type},
+    empty, full,
+    manifest::{MANIFEST_VERSION, Manifest, Mode, Redirect, Route},
+    router::{Params, Router, split_path},
+    worker::{Pool, RequestHead, WorkerError},
+};
+use bytes::Bytes;
+use futures_util::FutureExt;
+use http_body_util::BodyExt;
+use hyper::{
+    HeaderMap, Method, Request, StatusCode,
+    body::{Body as _, Frame, Incoming},
+    header::{self, HeaderName, HeaderValue},
+    service::service_fn,
+};
+use hyper_util::{
+    rt::{TokioIo, TokioTimer},
+    server::graceful::GracefulShutdown,
+};
+use moka::sync::Cache;
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
+use std::{
+    fmt::Write as _,
+    io::Write as _,
+    net::{IpAddr, Ipv6Addr, SocketAddr},
+    path::PathBuf,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*},
+    },
+    task::{Context, Poll},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tokio::{net::TcpListener, sync::Semaphore};
+
+pub struct Options {
+    pub dist: PathBuf,
+    pub node: PathBuf,
+    pub worker: PathBuf,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+}
+
+#[derive(Default)]
+struct Metrics {
+    requests: AtomicU64,
+    /// Indexed by the first digit of the status code.
+    statuses: [AtomicU64; 6],
+    cache: [AtomicU64; 3],
+}
+
+struct App {
+    manifest: Manifest,
+    routes: Router<Route>,
+    redirects: Router<Redirect>,
+    assets: Assets,
+    cache: Arc<HtmlCache>,
+    pool: Option<Arc<Pool>>,
+    metrics: Metrics,
+    hits: Option<Cache<IpAddr, Arc<AtomicU32>>>,
+    headers: Vec<(HeaderName, HeaderValue)>,
+    shutting_down: AtomicBool,
+    request_ids: AtomicU64,
+}
+
+pub async fn run(options: Options) -> Result<(), BoxError> {
+    let path = options.dist.join("manifest.json");
+    let raw = std::fs::read(&path).map_err(|_| "no build was found. Run \"ferrojs build\" first")?;
+    let version = serde_json::from_slice::<serde_json::Value>(&raw)?["version"].clone();
+    if version != MANIFEST_VERSION {
+        return Err("this build was made by a different FerroJS version. Run \"ferrojs build\" again".into());
+    }
+    let manifest: Manifest = serde_json::from_slice(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
+    let config = manifest.config.clone();
+    let assets = Assets::load(
+        &options.dist,
+        manifest.assets.values().chain(manifest.pages.values()).chain([&manifest.not_found]),
+    )?;
+
+    let host = options.host.unwrap_or(config.server.host.clone());
+    let port = options.port.unwrap_or(config.server.port);
+    let listener = TcpListener::bind((host.as_str(), port)).await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::AddrInUse => {
+            format!("port {port} is already in use. Try: ferrojs start --port {}", port.wrapping_add(1))
+        }
+        _ => format!("cannot listen on {host}:{port}: {e}"),
+    })?;
+
+    let headers = config
+        .security
+        .headers
+        .iter()
+        .map(|(k, v)| Ok((k.parse::<HeaderName>()?, v.parse::<HeaderValue>()?)))
+        .collect::<Result<Vec<_>, BoxError>>()
+        .map_err(|e| format!("security.headers: {e}"))?;
+    let cache = HtmlCache::new(config.cache.max_size);
+    let needs_workers = manifest.routes.iter().any(|r| r.mode != Mode::Static || r.middleware);
+    let pool = needs_workers.then(|| {
+        let cache = cache.clone();
+        let on_invalidate = Arc::new(move |tags: Vec<String>| cache.invalidate(tags));
+        Pool::start(config.runtime.clone(), options.node, options.worker, options.dist.clone(), on_invalidate)
+    });
+    let app = Arc::new(App {
+        routes: Router::new(manifest.routes.iter().map(|r| (r.segments.clone(), r.clone()))),
+        redirects: Router::new(config.redirects.iter().map(|r| (r.segments.clone(), r.clone()))),
+        assets,
+        cache,
+        pool,
+        metrics: Default::default(),
+        hits: config.security.rate_limit.as_ref().map(|limit| {
+            Cache::builder().max_capacity(100_000).time_to_live(Duration::from_millis(limit.window_ms)).build()
+        }),
+        headers,
+        shutting_down: Default::default(),
+        request_ids: Default::default(),
+        manifest,
+    });
+
+    let address = listener.local_addr()?;
+    let shown = if address.ip().is_unspecified() { "localhost".into() } else { address.ip().to_string() };
+    println!("\n  FerroJS is running at http://{shown}:{}\n", address.port());
+    if let Some(pool) = &app.pool {
+        tracing::info!(workers = pool.size(), "starting JavaScript workers");
+    }
+    serve(app, listener).await
+}
+
+async fn serve(app: Arc<App>, listener: TcpListener) -> Result<(), BoxError> {
+    let config = &app.manifest.config.server;
+    let connections = Arc::new(Semaphore::new(config.max_connections));
+    let graceful = GracefulShutdown::new();
+    let mut http = hyper::server::conn::http1::Builder::new();
+    http.timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(15)).max_buf_size(64 * 1024);
+    let mut shutdown = std::pin::pin!(shutdown_signal());
+
+    loop {
+        // Waiting for a free slot leaves new connections in the operating system's queue.
+        let permit = tokio::select! {
+            p = connections.clone().acquire_owned() => p?,
+            _ = &mut shutdown => break,
+        };
+        let (stream, peer) = tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok(accepted) => accepted,
+                Err(error) => {
+                    // Usually "too many open files"; pause instead of spinning.
+                    tracing::error!(%error, "could not accept a connection");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
+            },
+            _ = &mut shutdown => break,
+        };
+        let _ = stream.set_nodelay(true);
+        let app = app.clone();
+        let service = service_fn(move |request| {
+            let app = app.clone();
+            async move { Ok::<_, std::convert::Infallible>(app.respond(request, peer).await) }
+        });
+        let connection = graceful.watch(http.serve_connection(TokioIo::new(stream), service));
+        tokio::spawn(async move {
+            // Errors here are visitors disconnecting.
+            let _ = connection.await;
+            drop(permit);
+        });
+    }
+
+    tracing::info!("shutting down");
+    app.shutting_down.store(true, SeqCst);
+    drop(listener);
+    if let Some(pool) = &app.pool {
+        pool.stop();
+    }
+    let limit = Duration::from_millis(config.shutdown_timeout);
+    if tokio::time::timeout(limit, graceful.shutdown()).await.is_err() {
+        tracing::warn!("some requests did not finish before shutdownTimeout");
+    }
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");
+        let mut int = signal(SignalKind::interrupt()).expect("SIGINT handler");
+        tokio::select! { _ = term.recv() => {}, _ = int.recv() => {} }
+    }
+    #[cfg(windows)]
+    tokio::signal::ctrl_c().await.expect("Ctrl+C handler");
+}
+
+fn text(status: u16, message: &str) -> Response {
+    hyper::Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(full(message.to_owned()))
+        .unwrap()
+}
+
+fn status_page(status: u16) -> Response {
+    let title = StatusCode::from_u16(status).ok().and_then(|s| s.canonical_reason()).unwrap_or("Error");
+    let html = format!(
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">\
+         <title>{status} {title}</title><body style=\"font-family:system-ui;display:grid;place-items:center;min-height:90vh\">\
+         <main><h1>{status}</h1><p>{title}</p></main></body></html>"
+    );
+    let mut response = text(status, &html);
+    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+    if status == 503 {
+        response.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+    }
+    response
+}
+
+fn redirect(status: u16, location: &str) -> Response {
+    match HeaderValue::from_str(location) {
+        Ok(value) => hyper::Response::builder().status(status).header(header::LOCATION, value).body(empty()).unwrap(),
+        Err(_) => status_page(400),
+    }
+}
+
+/// Header values are bytes; JavaScript sees each byte as one character, as `fetch` does.
+fn to_js(value: &HeaderValue) -> String {
+    value.as_bytes().iter().map(|b| *b as char).collect()
+}
+
+fn from_js(name: &str, value: &str) -> Option<(HeaderName, HeaderValue)> {
+    let bytes = value.chars().map(|c| u8::try_from(c).ok()).collect::<Option<Vec<u8>>>()?;
+    Some((name.parse().ok()?, HeaderValue::from_bytes(&bytes).ok()?))
+}
+
+/// Headers about one connection, which must not be passed on.
+fn is_hop_by_hop(name: &str) -> bool {
+    matches!(
+        name,
+        "connection"
+            | "keep-alive"
+            | "proxy-connection"
+            | "te"
+            | "trailer"
+            | "transfer-encoding"
+            | "upgrade"
+            | "content-length"
+    )
+}
+
+impl App {
+    async fn respond(&self, request: Request<Incoming>, peer: SocketAddr) -> Response {
+        let started = Instant::now();
+        let is_head = request.method() == Method::HEAD;
+        let (method, path) = (request.method().clone(), request.uri().path().to_owned());
+        // Unique per process and hard to confuse between restarts.
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+        let id = format!("{nanos:016x}{:04x}", self.request_ids.fetch_add(1, Relaxed) & 0xffff);
+
+        let mut response = self.route(request, peer, &id).await;
+
+        for (name, value) in &self.headers {
+            if !response.headers().contains_key(name) {
+                response.headers_mut().insert(name.clone(), value.clone());
+            }
+        }
+        response.headers_mut().insert("x-request-id", id.parse().unwrap());
+        if is_head {
+            *response.body_mut() = empty();
+        }
+        let status = response.status().as_u16();
+        self.metrics.requests.fetch_add(1, Relaxed);
+        self.metrics.statuses[(status / 100).min(5) as usize].fetch_add(1, Relaxed);
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        tracing::debug!(%method, path, status, ms, id, "request");
+        response
+    }
+
+    async fn route(&self, request: Request<Incoming>, peer: SocketAddr, id: &str) -> Response {
+        let config = &self.manifest.config;
+        let raw_path = request.uri().path().to_owned();
+        match raw_path.as_str() {
+            "/_ferro/health" => return text(200, "ok"),
+            "/_ferro/ready" => return self.readiness(),
+            "/_ferro/metrics" if config.server.metrics => return text(200, &self.metrics_text()),
+            _ => {}
+        }
+
+        // HTTP/1.1 clients send Host; the URI has it only for proxy-style requests.
+        let host = request.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("localhost").to_owned();
+        if host.is_empty() || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:[]_".contains(&b)) {
+            return text(400, "Bad Host header");
+        }
+        let hostname =
+            host.rsplit_once(':').filter(|(_, p)| p.bytes().all(|b| b.is_ascii_digit())).map_or(&*host, |h| h.0);
+        let allowed = &config.server.allowed_hosts;
+        if !allowed.is_empty() && !allowed.iter().any(|a| a.eq_ignore_ascii_case(hostname)) {
+            return text(421, "Unknown host");
+        }
+
+        // Invalid in a URL, and browsers treat it as "/", which could turn a redirect into another site.
+        if raw_path.contains('\\') {
+            return text(400, "Bad path");
+        }
+        let Some(path) = split_path(&raw_path) else {
+            return self.not_found(request.headers()).await;
+        };
+        let is_read = matches!(*request.method(), Method::GET | Method::HEAD);
+        let decoded = format!("/{}", path.join("/"));
+        // A decoded "/" inside a segment must not look like a directory.
+        let is_plain = !path.iter().any(|p| p.contains('/'));
+        if let (true, true, Some(asset)) = (is_read, is_plain, self.manifest.assets.get(&decoded)) {
+            return self.file(asset, 200, request.headers()).await;
+        }
+
+        let ip = self.client_ip(request.headers(), peer);
+        if let (Some(hits), Some(limit)) = (&self.hits, &config.security.rate_limit) {
+            let count = hits.get_with(rate_limit_key(ip), Default::default).fetch_add(1, Relaxed);
+            if count >= limit.max {
+                let mut response = text(429, "Too many requests");
+                let seconds = limit.window_ms.div_ceil(1000);
+                response.headers_mut().insert(header::RETRY_AFTER, seconds.into());
+                return response;
+            }
+        }
+        if let Some((rule, params)) = self.redirects.find(&path) {
+            return redirect(if rule.permanent { 308 } else { 307 }, &fill(&rule.destination, &params));
+        }
+        // "//host" is rejected by split_path, so this can only point to this site.
+        if raw_path.len() > 1 && raw_path.ends_with('/') {
+            let query = request.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
+            return redirect(308, &format!("{}{query}", raw_path.trim_end_matches('/')));
+        }
+        let is_safe = is_read || request.method() == Method::OPTIONS;
+        if config.security.csrf && !is_safe && !self.same_origin(request.headers(), &host) {
+            return text(403, "Cross-site request blocked. Add the site to security.allowedOrigins to allow it.");
+        }
+
+        let Some((route, params)) = self.routes.find(&path) else {
+            return self.not_found(request.headers()).await;
+        };
+        match route.mode {
+            Mode::Static if !route.middleware => match self.manifest.pages.get(&decoded) {
+                Some(page) if is_read => self.file(page, 200, request.headers()).await,
+                Some(_) => {
+                    let mut response = text(405, "Method not allowed");
+                    response.headers_mut().insert(header::ALLOW, HeaderValue::from_static("GET, HEAD"));
+                    response
+                }
+                None => self.not_found(request.headers()).await,
+            },
+            Mode::Incremental if !route.middleware && is_read => {
+                self.incremental(route, params, &decoded, request, id).await
+            }
+            _ => self.dynamic(route, params, request, &host, ip, id).await,
+        }
+    }
+
+    fn readiness(&self) -> Response {
+        let working = self.pool.as_ref().is_none_or(|p| p.ready() > 0);
+        if working && !self.shutting_down.load(SeqCst) { text(200, "ready") } else { text(503, "not ready") }
+    }
+
+    async fn file(&self, asset: &crate::manifest::Asset, status: u16, headers: &HeaderMap) -> Response {
+        self.assets.serve(asset, status, headers).await.unwrap_or_else(|error| {
+            tracing::error!(file = asset.file, %error, "could not read a built file");
+            status_page(500)
+        })
+    }
+
+    async fn not_found(&self, headers: &HeaderMap) -> Response {
+        self.file(&self.manifest.not_found, 404, headers).await
+    }
+
+    fn client_ip(&self, headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
+        // The nearest proxy appends the address it saw, so only the last entry is trustworthy.
+        let forwarded = || {
+            let last = headers.get_all("x-forwarded-for").iter().next_back()?.to_str().ok()?;
+            last.rsplit(',').next()?.trim().parse().ok()
+        };
+        self.manifest.config.server.trust_proxy.then(forwarded).flatten().unwrap_or(peer.ip().to_canonical())
+    }
+
+    /// Blocks other websites from submitting forms with a visitor's cookies.
+    fn same_origin(&self, headers: &HeaderMap, host: &str) -> bool {
+        let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+        let origin = get("origin");
+        if origin.is_some_and(|o| self.manifest.config.security.allowed_origins.iter().any(|a| a == o)) {
+            return true;
+        }
+        match (get("sec-fetch-site"), origin) {
+            (Some(site), _) => matches!(site, "same-origin" | "none"),
+            (None, Some(origin)) => origin.split_once("://").is_some_and(|(_, h)| h.eq_ignore_ascii_case(host)),
+            // Not a browser, so there are no ambient cookies to abuse.
+            (None, None) => true,
+        }
+    }
+
+    async fn incremental(
+        &self,
+        route: &Route,
+        params: Params,
+        path: &str,
+        request: Request<Incoming>,
+        id: &str,
+    ) -> Response {
+        let Some(pool) = self.pool.clone() else { return status_page(500) };
+        // Only declared query parameters reach the page, and only they are part of the key.
+        let mut query: Vec<&str> = request
+            .uri()
+            .query()
+            .unwrap_or("")
+            .split('&')
+            .filter(|pair| {
+                let name = pair.split('=').next().unwrap_or("").replace('+', " ");
+                let name = percent_encoding::percent_decode_str(&name).decode_utf8_lossy();
+                route.cache.query.iter().any(|q| *q == name)
+            })
+            .collect();
+        query.sort_unstable();
+        let query = query.join("&");
+        let raw_path = request.uri().path();
+        let url = format!("http://localhost{raw_path}{}{query}", if query.is_empty() { "" } else { "?" });
+        let mut tags: Vec<String> = route.cache.tags.iter().map(|t| fill_plain(t, &params)).collect();
+        tags.push(format!("path:{path}"));
+        let head = RequestHead {
+            method: "GET".into(),
+            url,
+            headers: vec![],
+            route_id: route.id.clone(),
+            params,
+            cached: true,
+            has_body: false,
+            request_id: id.to_owned(),
+        };
+        let render = move || {
+            async move {
+                let (head, body) = pool.call(head, None, 0).await.map_err(WorkerError::status)?;
+                let body = body.collect().await.map_err(|_| 502u16)?.to_bytes();
+                Ok(Rendered { status: head.status, headers: head.headers, body })
+            }
+            .boxed()
+        };
+        // Segments are joined with a character that cannot appear decoded, so "a%2Fb" and "a/b" differ.
+        let key = format!("{raw_path}?{query}");
+        match self.cache.get_or_render(key, &route.cache, tags, render).await {
+            Ok((entry, outcome)) => {
+                self.metrics.cache[outcome as usize].fetch_add(1, Relaxed);
+                self.cached_response(&entry, outcome, request.headers())
+            }
+            Err(status) => status_page(status),
+        }
+    }
+
+    fn cached_response(&self, entry: &Entry, outcome: Outcome, request: &HeaderMap) -> Response {
+        let status = StatusCode::from_u16(entry.rendered.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let mut response = hyper::Response::new(empty());
+        let headers = response.headers_mut();
+        for (name, value) in entry.rendered.headers.iter().filter_map(|(n, v)| from_js(n, v)) {
+            if !is_hop_by_hop(name.as_str()) {
+                headers.append(name, value);
+            }
+        }
+        // Browsers must ask again each time, so revalidation is visible immediately.
+        headers.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("public, max-age=0, must-revalidate"));
+        let label = match outcome {
+            Outcome::Hit => "HIT",
+            Outcome::Stale => "STALE",
+            Outcome::Miss => "MISS",
+        };
+        headers.insert("x-ferro-cache", HeaderValue::from_static(label));
+        if status == StatusCode::OK {
+            headers.insert(header::ETAG, entry.etag.parse().unwrap());
+        }
+        if entry.gzip.is_some() {
+            headers.append(header::VARY, HeaderValue::from_static("accept-encoding"));
+        }
+        if status == StatusCode::OK && etag_matches(request, &entry.etag) {
+            *response.status_mut() = StatusCode::NOT_MODIFIED;
+            return response;
+        }
+        *response.status_mut() = status;
+        let body = match &entry.gzip {
+            Some(gzip) if self.manifest.config.compression && accepts(request, "gzip") => {
+                response.headers_mut().insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+                gzip.clone()
+            }
+            _ => entry.rendered.body.clone(),
+        };
+        response.headers_mut().insert(header::CONTENT_LENGTH, body.len().into());
+        *response.body_mut() = full(body);
+        response
+    }
+
+    async fn dynamic(
+        &self,
+        route: &Route,
+        params: Params,
+        request: Request<Incoming>,
+        host: &str,
+        ip: IpAddr,
+        id: &str,
+    ) -> Response {
+        let Some(pool) = &self.pool else { return status_page(500) };
+        let config = &self.manifest.config.server;
+        let (parts, body) = request.into_parts();
+        if body.size_hint().lower() > config.body_limit as u64 {
+            return text(413, "Request body too large");
+        }
+        let has_body = !body.is_end_stream();
+        let forwarded_proto = parts.headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok());
+        let scheme = if config.trust_proxy && forwarded_proto == Some("https") { "https" } else { "http" };
+        let mut headers: Vec<(String, String)> = parts
+            .headers
+            .iter()
+            .filter(|(name, _)| {
+                let name = name.as_str();
+                !is_hop_by_hop(name) && name != "x-real-ip" && (config.trust_proxy || !name.starts_with("x-forwarded-"))
+            })
+            .map(|(name, value)| (name.as_str().to_owned(), to_js(value)))
+            .collect();
+        headers.push(("x-real-ip".into(), ip.to_string()));
+        let head = RequestHead {
+            method: parts.method.to_string(),
+            url: format!("{scheme}://{host}{}", parts.uri.path_and_query().map_or("/", |p| p.as_str())),
+            headers,
+            route_id: route.id.clone(),
+            params,
+            cached: false,
+            has_body,
+            request_id: id.to_owned(),
+        };
+        let (head, body) = match pool.call(head, has_body.then_some(body), config.body_limit).await {
+            Ok(result) => result,
+            Err(error) => {
+                tracing::warn!(?error, route = route.id, id, "request failed");
+                return status_page(error.status());
+            }
+        };
+        let Ok(status) = StatusCode::from_u16(head.status) else { return status_page(500) };
+        let mut response = hyper::Response::new(empty());
+        *response.status_mut() = status;
+        for (name, value) in &head.headers {
+            match from_js(name, value) {
+                Some((name, _)) if is_hop_by_hop(name.as_str()) => {}
+                Some((name, value)) => drop(response.headers_mut().append(name, value)),
+                None => tracing::warn!(name, "dropped a response header with invalid characters"),
+            }
+        }
+        if matches!(head.status, 204 | 304) {
+            return response;
+        }
+        let headers = response.headers_mut();
+        let compressible =
+            headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(compressible_type);
+        let gzip = self.manifest.config.compression
+            && compressible
+            && !headers.contains_key(header::CONTENT_ENCODING)
+            && accepts(&parts.headers, "gzip");
+        if compressible {
+            headers.append(header::VARY, HeaderValue::from_static("accept-encoding"));
+        }
+        *response.body_mut() = if gzip {
+            // The bytes differ from the uncompressed ones, so a strong validator would be wrong.
+            headers.remove(header::ETAG);
+            headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            GzipBody::new(body.boxed_unsync()).boxed_unsync()
+        } else {
+            body.boxed_unsync()
+        };
+        response
+    }
+
+    fn metrics_text(&self) -> String {
+        let mut out = String::new();
+        let m = &self.metrics;
+        let _ = writeln!(out, "ferro_requests_total {}", m.requests.load(Relaxed));
+        for (class, count) in m.statuses.iter().enumerate().skip(1) {
+            let _ = writeln!(out, "ferro_responses_total{{class=\"{class}xx\"}} {}", count.load(Relaxed));
+        }
+        for (outcome, count) in ["hit", "stale", "miss"].iter().zip(&m.cache) {
+            let _ = writeln!(out, "ferro_cache_total{{result=\"{outcome}\"}} {}", count.load(Relaxed));
+        }
+        if let Some(pool) = &self.pool {
+            let _ = writeln!(out, "ferro_workers_ready {}", pool.ready());
+            let _ = writeln!(out, "ferro_worker_restarts_total {}", pool.restarts.load(Relaxed));
+            let _ = writeln!(out, "ferro_requests_in_flight {}", pool.in_flight());
+        }
+        out
+    }
+}
+
+/// One household usually owns a whole IPv6 /64.
+fn rate_limit_key(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => Ipv6Addr::from_bits(v6.to_bits() & !(u64::MAX as u128)).into(),
+        v4 => v4,
+    }
+}
+
+/// Everything except the characters RFC 3986 calls "unreserved".
+const UNSAFE: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'&')
+    .add(b'+')
+    .add(b'/')
+    .add(b':')
+    .add(b';')
+    .add(b'<')
+    .add(b'=')
+    .add(b'>')
+    .add(b'?')
+    .add(b'@')
+    .add(b'[')
+    .add(b'\\')
+    .add(b']')
+    .add(b'^')
+    .add(b'`')
+    .add(b'{')
+    .add(b'|')
+    .add(b'}');
+
+fn fill_with(template: &str, params: &Params, encode: fn(&str) -> String) -> String {
+    let mut out = template.to_owned();
+    for (name, value) in params {
+        let value = match value {
+            serde_json::Value::Array(parts) => {
+                parts.iter().filter_map(|p| p.as_str()).map(encode).collect::<Vec<_>>().join("/")
+            }
+            other => encode(other.as_str().unwrap_or("")),
+        };
+        for pattern in [format!("[[...{name}]]"), format!("[...{name}]"), format!("[{name}]")] {
+            out = out.replace(&pattern, &value);
+        }
+    }
+    out
+}
+
+/// "/new/[slug]" with a slug becomes a URL.
+fn fill(template: &str, params: &Params) -> String {
+    fill_with(template, params, |v| utf8_percent_encode(v, UNSAFE).to_string())
+}
+
+/// "post:[slug]" with a slug becomes a cache tag.
+fn fill_plain(template: &str, params: &Params) -> String {
+    fill_with(template, params, str::to_owned)
+}
+
+/// Compresses a stream chunk by chunk, flushing each one so streamed HTML is not held back.
+struct GzipBody {
+    inner: Body,
+    encoder: Option<flate2::write::GzEncoder<Vec<u8>>>,
+}
+
+impl GzipBody {
+    fn new(inner: Body) -> Self {
+        Self { inner, encoder: Some(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(3))) }
+    }
+}
+
+impl hyper::body::Body for GzipBody {
+    type Data = Bytes;
+    type Error = BoxError;
+
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
+        let this = &mut *self;
+        let Some(encoder) = &mut this.encoder else { return Poll::Ready(None) };
+        let data = match std::task::ready!(Pin::new(&mut this.inner).poll_frame(cx)) {
+            Some(Ok(frame)) => frame.into_data().unwrap_or_default(),
+            Some(Err(e)) => return Poll::Ready(Some(Err(e))),
+            None => {
+                let rest = this.encoder.take().unwrap().finish()?;
+                return Poll::Ready(Some(Ok(Frame::data(rest.into()))));
+            }
+        };
+        encoder.write_all(&data)?;
+        encoder.flush()?;
+        Poll::Ready(Some(Ok(Frame::data(std::mem::take(encoder.get_mut()).into()))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn templates_are_encoded_for_urls_only() {
+        let params: Params = serde_json::from_str(r#"{"slug":"a/b?c","rest":["x","y z"]}"#).unwrap();
+        assert_eq!(fill("/new/[slug]/[...rest]", &params), "/new/a%2Fb%3Fc/x/y%20z");
+        assert_eq!(fill_plain("post:[slug]", &params), "post:a/b?c");
+    }
+
+    #[test]
+    fn ipv6_neighbours_share_a_limit() {
+        let key = |s: &str| rate_limit_key(s.parse().unwrap());
+        assert_eq!(key("2001:db8:1:2::1"), key("2001:db8:1:2:ffff::9"));
+        assert_ne!(key("2001:db8:1:2::1"), key("2001:db8:1:3::1"));
+        assert_ne!(key("10.0.0.1"), key("10.0.0.2"));
+    }
+
+    #[tokio::test]
+    async fn gzip_flushes_every_chunk() {
+        use std::io::Read;
+        let chunks = futures_util::stream::iter(["hello ", "world"].map(|s| Ok(Bytes::from(s))));
+        let mut body = GzipBody::new(crate::worker::StreamBody(chunks).boxed_unsync());
+        let mut wire = body.frame().await.unwrap().unwrap().into_data().unwrap().to_vec();
+        let mut first = [0; 6];
+        flate2::read::GzDecoder::new(&wire[..]).read_exact(&mut first).unwrap();
+        assert_eq!(&first, b"hello ", "the first chunk must be readable before the second is sent");
+        wire.extend(body.collect().await.unwrap().to_bytes());
+        let mut all = String::new();
+        flate2::read::GzDecoder::new(&wire[..]).read_to_string(&mut all).unwrap();
+        assert_eq!(all, "hello world");
+    }
+}

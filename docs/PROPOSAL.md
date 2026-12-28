@@ -1,8 +1,17 @@
 # Ferro: Phase 0 technical proposal
 
-Status: **awaiting approval**. Date: 2026-12-28. No framework code exists yet.
+Status: **approved and built as version 0.1**. Date: 2026-12-28.
 
 Ferro is a full-stack web framework: a Rust server in front, ordinary React and TypeScript behind it. The full requirements are in [BRIEF.md](BRIEF.md). This document says how to build it, where it departs from the brief, and what needs a decision first.
+
+> **This is the design as first proposed.** Version 0.1 follows it with these changes:
+>
+> - The package is called `ferrojs`.
+> - Development runs on Vite and Node.js only, without the Rust server.
+> - The Rust side is one crate, not several.
+> - Route settings are read by loading the built files, not by parsing the source.
+>
+> For how it works today, read [How it works inside](how-it-works.md). For what was left out, read [What is missing](limitations.md).
 
 ## 1. Decisions requiring approval
 
