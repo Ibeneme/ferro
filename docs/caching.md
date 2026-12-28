@@ -155,6 +155,7 @@ Use `rediss://` for an encrypted connection.
 - A page or result made by one server is used by all others that run the same build.
 - `revalidateTag` clears all servers. The others notice within about one second.
 - Kept pages survive a restart.
+- [WebSocket messages](live-updates.md) reach visitors on all servers.
 - If Redis stops, every server goes on alone. Clears made in the meantime reach the others when Redis is back.
 
 Only your servers should be able to reach Redis, because it holds your pages and data.

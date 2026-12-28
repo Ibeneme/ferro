@@ -10,7 +10,6 @@ FerroJS 0.3 is young. It has many automatic tests but has not run real productio
 | React Server Components | `load` |
 | Smaller copies of pictures from other websites | Put them in `public`, or use an image service |
 | AVIF pictures | WebP |
-| WebSocket messages between servers | Live updates from Supabase or Firebase |
 | Cache that survives a restart without Redis | Pages are made again on the first visit |
 | HTTP/2 and HTTPS | Put a proxy in front |
 | Edge and serverless platforms | A normal server or container |

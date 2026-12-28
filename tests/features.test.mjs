@@ -259,6 +259,20 @@ test("machines share saved data through Redis", { skip: !hasRedis && "needs Redi
   assert.ok(second > first);
   await sleep(1500);
   assert.equal(await version(one, "s"), second, "the first machine hears about it");
+
+  // Everyone in a room hears each message once and in order, whichever machine they are on.
+  const chat = async () => {
+    const visitors = [await connect(one, "far"), await connect(two, "far"), await connect(two, "far")];
+    for (const visitor of visitors) await visitor.next();
+    for (let i = 0; i < 50; i++) visitors[0].ws.send(`m${i}`);
+    for (const visitor of visitors) for (let i = 0; i < 50; i++) assert.equal(await visitor.next(), `m${i}`);
+    visitors[1].ws.send("back");
+    for (const visitor of visitors) assert.equal(await visitor.next(), "back");
+    await sleep(200);
+    for (const visitor of visitors) assert.deepEqual(visitor.messages, []);
+    for (const visitor of visitors) visitor.ws.close();
+  };
+  await chat();
   if (!run) return;
 
   // Without Redis every machine goes on alone.
@@ -274,4 +288,5 @@ test("machines share saved data through Redis", { skip: !hasRedis && "needs Redi
   await sleep(4000);
   assert.match(one.log(), /works again/);
   assert.ok((await version(two, "s")) >= third, "what was thrown away in the meantime arrives late, not never");
+  await chat();
 });

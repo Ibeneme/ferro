@@ -64,4 +64,4 @@ Most hosting services do HTTPS for you. Set `trustProxy: true` there, but leave 
 
 Set `FERRO_CACHE_URL` so that they [share kept pages and data](caching.md#more-than-one-server). Without it, `revalidateTag` clears only the server that ran it.
 
-Build once and copy the result to every server, for example as one Docker image. WebSocket messages stay on [one server](live-updates.md#limits).
+Build once and copy the result to every server, for example as one Docker image. WebSocket messages then reach visitors on [all servers](live-updates.md#limits) too.

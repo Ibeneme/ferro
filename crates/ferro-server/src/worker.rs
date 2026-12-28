@@ -6,6 +6,7 @@ use crate::{
     BoxError,
     cache::{HtmlCache, Outcome, Rendered, Versions, split_line},
     ipc::{self, Listener, WINDOW, frame},
+    live::Live,
     manifest::{CachePolicy, RuntimeConfig},
 };
 use bytes::Bytes;
@@ -19,7 +20,7 @@ use std::{
     pin::Pin,
     process::Stdio,
     sync::{
-        Arc, Mutex, RwLock,
+        Arc, Mutex, OnceLock, RwLock,
         atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::*},
     },
     task::{Context, Poll},
@@ -155,6 +156,8 @@ pub struct Pool {
     stopping: AtomicBool,
     pub restarts: AtomicU64,
     cache: Arc<HtmlCache>,
+    /// Set when machines share messages.
+    pub live: OnceLock<Live>,
 }
 
 impl Pool {
@@ -182,6 +185,7 @@ impl Pool {
             stopping: Default::default(),
             restarts: Default::default(),
             cache,
+            live: Default::default(),
             socket_slots: Arc::new(Semaphore::new(max_sockets)),
         });
         for slot in 0..size {
@@ -490,6 +494,18 @@ async fn upload(connection: Arc<Connection>, id: u32, mut body: Upload, limit: u
 }
 
 impl Pool {
+    /// Sends a message to this machine's visitors. It holds the topic, a zero byte and the message.
+    pub fn publish(&self, payload: Bytes) {
+        let Some(at) = payload.iter().position(|b| *b == 0) else { return };
+        let topic = String::from_utf8_lossy(&payload[..at]);
+        // shortcut: looks at every open socket, index by topic if apps hold tens of thousands
+        for connection in self.connections.read().unwrap().iter() {
+            for x in connection.exchanges.lock().unwrap().values().filter(|x| x.topics.contains(&*topic)) {
+                x.deliver(payload.slice(at + 1..));
+            }
+        }
+    }
+
     fn receive(&self, connection: &Arc<Connection>, kind: u8, id: u32, payload: Bytes) {
         match kind {
             ipc::RESPONSE => {
@@ -567,14 +583,10 @@ impl Pool {
                 }
             }
             ipc::PUBLISH => {
-                let Some(at) = payload.iter().position(|b| *b == 0) else { return };
-                let topic = String::from_utf8_lossy(&payload[..at]);
-                // shortcut: looks at every open socket, index by topic if apps hold tens of thousands
-                for connection in self.connections.read().unwrap().iter() {
-                    for x in connection.exchanges.lock().unwrap().values().filter(|x| x.topics.contains(&*topic)) {
-                        x.deliver(payload.slice(at + 1..));
-                    }
+                if let Some(live) = self.live.get() {
+                    live.publish(payload.clone());
                 }
+                self.publish(payload);
             }
             other => tracing::warn!(kind = other, "unknown frame from a worker"),
         }

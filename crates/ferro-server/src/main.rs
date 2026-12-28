@@ -3,6 +3,7 @@ mod assets;
 mod cache;
 mod images;
 mod ipc;
+mod live;
 mod manifest;
 mod router;
 mod server;

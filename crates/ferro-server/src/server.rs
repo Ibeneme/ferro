@@ -6,6 +6,7 @@ use crate::{
     empty, full,
     images::Images,
     ipc,
+    live::Live,
     manifest::{MANIFEST_VERSION, Manifest, Mode, Redirect, Route},
     router::{Params, Router, split_path},
     shared::Shared,
@@ -114,14 +115,10 @@ pub async fn run(options: Options) -> Result<(), BoxError> {
         .map(|(k, v)| Ok((k.parse::<HeaderName>()?, v.parse::<HeaderValue>()?)))
         .collect::<Result<Vec<_>, BoxError>>()
         .map_err(|e| format!("security.headers: {e}"))?;
-    let shared = match std::env::var("FERRO_CACHE_URL") {
-        Ok(url) if !url.is_empty() => Some(
-            // The error could contain the password, so it is not shown.
-            Shared::new(&url, build_id(&raw))
-                .map_err(|_| "FERRO_CACHE_URL is not a valid Redis address, such as redis://localhost:6379")?,
-        ),
-        _ => None,
-    };
+    let redis = std::env::var("FERRO_CACHE_URL").ok().filter(|url| !url.is_empty());
+    // The error could contain the password, so it is not shown.
+    let bad_url = |_| "FERRO_CACHE_URL is not a valid Redis address, such as redis://localhost:6379";
+    let shared = redis.as_ref().map(|url| Shared::new(url, build_id(&raw)).map_err(bad_url)).transpose()?;
     let cache = HtmlCache::new(config.cache.max_size, shared);
     let needs_workers = manifest.actions
         || !manifest.sockets.is_empty()
@@ -137,6 +134,15 @@ pub async fn run(options: Options) -> Result<(), BoxError> {
             max_sockets,
         )
     });
+    if let (Some(url), Some(pool), false) = (&redis, &pool, manifest.sockets.is_empty()) {
+        let deliver = Arc::downgrade(pool);
+        let live = Live::new(url, move |message| {
+            if let Some(pool) = deliver.upgrade() {
+                pool.publish(message);
+            }
+        });
+        let _ = pool.live.set(live.map_err(bad_url)?);
+    }
     let app = Arc::new(App {
         routes: Router::new(manifest.routes.iter().map(|r| (r.segments.clone(), r.clone()))),
         redirects: Router::new(config.redirects.iter().map(|r| (r.segments.clone(), r.clone()))),

@@ -124,7 +124,7 @@ Other websites cannot connect with your visitors' cookies, unless you list them 
 
 ## Limits
 
-- `publish` reaches everyone on **one server**. With several servers, visitors on the others do not get the message. Use Supabase or Firebase live updates for that.
+- With several servers, set [`FERRO_CACHE_URL`](caching.md#more-than-one-server), so that `publish` reaches visitors on all of them. Without it, each server has its own groups. While Redis is away, messages reach only the server that sent them.
 - Messages are not kept. Someone who was offline misses them, so save important ones in your database.
 - A visitor can send up to 128 KB per message, and you can send up to 1 MB.
 - A visitor who reads too slowly, with 4 MB waiting, is disconnected.
