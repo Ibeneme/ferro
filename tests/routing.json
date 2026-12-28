@@ -1,0 +1,237 @@
+{
+  "routes": [
+    {
+      "id": "/about",
+      "segments": [
+        {
+          "kind": "static",
+          "value": "about"
+        }
+      ]
+    },
+    {
+      "id": "/docs/[[...path]]",
+      "segments": [
+        {
+          "kind": "static",
+          "value": "docs"
+        },
+        {
+          "kind": "optionalCatchAll",
+          "value": "path"
+        }
+      ]
+    },
+    {
+      "id": "/files/[name]/raw",
+      "segments": [
+        {
+          "kind": "static",
+          "value": "files"
+        },
+        {
+          "kind": "param",
+          "value": "name"
+        },
+        {
+          "kind": "static",
+          "value": "raw"
+        }
+      ]
+    },
+    {
+      "id": "/products/new",
+      "segments": [
+        {
+          "kind": "static",
+          "value": "products"
+        },
+        {
+          "kind": "static",
+          "value": "new"
+        }
+      ]
+    },
+    {
+      "id": "/products/[id]/reviews",
+      "segments": [
+        {
+          "kind": "static",
+          "value": "products"
+        },
+        {
+          "kind": "param",
+          "value": "id"
+        },
+        {
+          "kind": "static",
+          "value": "reviews"
+        }
+      ]
+    },
+    {
+      "id": "/products/[id]",
+      "segments": [
+        {
+          "kind": "static",
+          "value": "products"
+        },
+        {
+          "kind": "param",
+          "value": "id"
+        }
+      ]
+    },
+    {
+      "id": "/products/[...slug]",
+      "segments": [
+        {
+          "kind": "static",
+          "value": "products"
+        },
+        {
+          "kind": "catchAll",
+          "value": "slug"
+        }
+      ]
+    },
+    {
+      "id": "/[lang]/home",
+      "segments": [
+        {
+          "kind": "param",
+          "value": "lang"
+        },
+        {
+          "kind": "static",
+          "value": "home"
+        }
+      ]
+    },
+    {
+      "id": "/",
+      "segments": []
+    }
+  ],
+  "cases": [
+    {
+      "path": "/",
+      "route": "/",
+      "params": {}
+    },
+    {
+      "path": "/about",
+      "route": "/about",
+      "params": {}
+    },
+    {
+      "path": "/about/",
+      "route": "/about",
+      "params": {}
+    },
+    {
+      "path": "/nope",
+      "route": null,
+      "params": {}
+    },
+    {
+      "path": "/products/new",
+      "route": "/products/new",
+      "params": {}
+    },
+    {
+      "path": "/products/42",
+      "route": "/products/[id]",
+      "params": {
+        "id": "42"
+      }
+    },
+    {
+      "path": "/products/a/b",
+      "route": "/products/[...slug]",
+      "params": {
+        "slug": [
+          "a",
+          "b"
+        ]
+      }
+    },
+    {
+      "path": "/products/42/reviews",
+      "route": "/products/[id]/reviews",
+      "params": {
+        "id": "42"
+      }
+    },
+    {
+      "path": "/products/new/reviews",
+      "route": "/products/[id]/reviews",
+      "params": {
+        "id": "new"
+      }
+    },
+    {
+      "path": "/products",
+      "route": null,
+      "params": {}
+    },
+    {
+      "path": "/docs",
+      "route": "/docs/[[...path]]",
+      "params": {
+        "path": []
+      }
+    },
+    {
+      "path": "/docs/a/b",
+      "route": "/docs/[[...path]]",
+      "params": {
+        "path": [
+          "a",
+          "b"
+        ]
+      }
+    },
+    {
+      "path": "/en/home",
+      "route": "/[lang]/home",
+      "params": {
+        "lang": "en"
+      }
+    },
+    {
+      "path": "/products/caf%C3%A9",
+      "route": "/products/[id]",
+      "params": {
+        "id": "café"
+      }
+    },
+    {
+      "path": "/files/a%2Fb/raw",
+      "route": "/files/[name]/raw",
+      "params": {
+        "name": "a/b"
+      }
+    },
+    {
+      "path": "/about%2F",
+      "route": null,
+      "params": {}
+    },
+    {
+      "path": "//about",
+      "route": null,
+      "params": {}
+    },
+    {
+      "path": "/a/../about",
+      "route": null,
+      "params": {}
+    },
+    {
+      "path": "/products/%ff",
+      "route": null,
+      "params": {}
+    }
+  ]
+}
