@@ -25,7 +25,7 @@ jobs:
       - run: npm ci
       - run: cargo build --release --locked
       - run: cargo test --release --locked
-      - run: node --test tests/unit.test.mjs tests/build-errors.test.mjs
+      - run: node --test tests/unit.test.mjs tests/build-errors.test.mjs tests/docs.test.mjs
       - run: node --test tests/production.test.mjs
       - run: node --test tests/dev.test.mjs
       - run: node scripts/pack.mjs --local

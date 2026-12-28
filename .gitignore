@@ -12,3 +12,4 @@ playwright-report/
 packages/ferrojs/bin/*-*/
 *.tgz
 /release/
+!/tests/fixture/.env.*
