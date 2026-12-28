@@ -94,7 +94,8 @@ for (let round = 0; round < ROUNDS; round++) {
       await sleep(1500);
       e.idle.push(memory(child.pid));
       for (const [page, [url, headers, expected]] of Object.entries(pages)) {
-        const res = await fetch(base + url, { headers });
+        // fetch() asks for gzip unless told otherwise.
+        const res = await fetch(base + url, { headers: { "accept-encoding": "identity", ...headers } });
         const text = (await res.text()).replaceAll("<!-- -->", "");
         assert.ok(res.ok && text.includes(expected), `${name} ${page}: ${text.slice(0, 200)}`);
         assert.equal(res.headers.get("content-encoding") ?? "", headers["accept-encoding"] ?? "", `${name} ${page} encoding`);

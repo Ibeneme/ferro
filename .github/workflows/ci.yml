@@ -26,9 +26,12 @@ jobs:
       - run: cargo build --release --locked
       - run: cargo test --release --locked
       - run: node --test tests/unit.test.mjs tests/build-errors.test.mjs tests/docs.test.mjs
-      - run: node --test tests/production.test.mjs
-      - run: node --test tests/dev.test.mjs
-      - run: node scripts/pack.mjs --local
+      - if: ${{ !cancelled() }}
+        run: node --test tests/production.test.mjs
+      - if: ${{ !cancelled() }}
+        run: node --test tests/dev.test.mjs
+      - if: ${{ !cancelled() }}
+        run: node scripts/pack.mjs --local
       - run: node tests/smoke.mjs release/create-ferrojs-0.1.0.tgz release/ferrojs-0.1.0.tgz
 
   browser:
