@@ -113,6 +113,9 @@ test("not found, trailing slashes and redirects", async () => {
   assert.equal(await location("/go"), "307 /styled");
   const evil = await raw(app, "GET //evil.com/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
   assert.doesNotMatch(evil, /location: \/\/evil/i);
+  // Browsers read "/\\evil.com" as "//evil.com".
+  const backslash = await raw(app, "GET /\\evil.com/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+  assert.match(backslash, /^HTTP\/1.1 400/);
 });
 
 test("dynamic pages see the visitor, and untrusted proxy headers are ignored", async () => {

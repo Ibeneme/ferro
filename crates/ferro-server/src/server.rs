@@ -301,6 +301,10 @@ impl App {
             return text(421, "Unknown host");
         }
 
+        // Invalid in a URL, and browsers treat it as "/", which could turn a redirect into another site.
+        if raw_path.contains('\\') {
+            return text(400, "Bad path");
+        }
         let Some(path) = split_path(&raw_path) else {
             return self.not_found(request.headers()).await;
         };
