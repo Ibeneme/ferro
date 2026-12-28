@@ -19,6 +19,8 @@ Measured on 28 December 2026 with Next.js 16.5.3, React 19.3.1 and Node.js 24.24
 
 [Version 0.2](frameworks/results/v0.2.0.md) was measured on an AMD machine, where the last kind of page was about 9 times ahead. GitHub picks the machine, so do not compare the two versions with each other. A few changes were made to 0.3 after this measurement, none of them to speed.
 
+Version 0.4 makes pages for each visitor in one go when they wait for nothing. On a Mac with 8 CPUs, one worker went from about 3,900 to about 5,800 requests per second with the same page. It has not been compared with Next.js yet.
+
 ## Why there is a difference
 
 - **Static and kept pages:** Rust sends them from memory. No JavaScript runs. Next.js runs Node.js code for each request.
@@ -35,7 +37,7 @@ Measured on 28 December 2026 with Next.js 16.5.3, React 19.3.1 and Node.js 24.24
 
 ## Where FerroJS does not win
 
-- A second FerroJS worker added almost nothing here. The two CPUs were already busy with one worker and the Rust server.
+- A second FerroJS worker added almost nothing here. The two CPUs were already busy with one worker and the Rust server. With more CPUs it helps: on a Mac with 8, a second worker added about half.
 - Next.js has many more features and has been proven on large sites. See [what is missing](../docs/limitations.md).
 
 ## Run it yourself

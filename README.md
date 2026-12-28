@@ -3,7 +3,7 @@
 **Ship less, feel instant.** Build websites with ordinary React and TypeScript, served by an engine written in Rust.
 
 ```bash
-npx https://github.com/Ibeneme/ferro/releases/download/v0.3.0/create-ferrojs-0.3.0.tgz my-app
+npx https://github.com/Ibeneme/ferro/releases/download/v0.4.0/create-ferrojs-0.4.0.tgz my-app
 ```
 
 Add `--supabase` or `--firebase` to start with one of them set up.
@@ -16,7 +16,7 @@ npm run dev
 
 Open <http://localhost:3000>. You need Node.js 22.12 or newer. You do not need Rust.
 
-> **Version 0.3 is an early release.** It is well tested automatically, but has not run real production sites yet. See [what is missing](docs/limitations.md).
+> **Version 0.4 is an early release.** It is well tested automatically, but has not run real production sites yet. See [what is missing](docs/limitations.md).
 
 ## What a page looks like
 
@@ -49,6 +49,7 @@ export default function ProductPage({ data }: PageProps<typeof load>) {
 - **Pictures made small automatically**, in the size each screen needs
 - **Server functions** you call like normal functions, also from forms without JavaScript
 - **WebSockets** for chat and live updates
+- **HTTPS, HTTP/2 and a strict security policy**, each one setting
 - **Firebase, Supabase or your own API**, called directly
 - **No JavaScript by default.** Only components marked `"use client"` are sent to the browser
 - **Finished pages served by Rust**, from memory, without running JavaScript

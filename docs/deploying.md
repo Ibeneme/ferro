@@ -30,7 +30,11 @@ Use a process manager such as systemd so that it starts again after a reboot. Le
 
 ## HTTPS
 
-FerroJS speaks plain HTTP. Put a proxy in front for HTTPS. [Caddy](https://caddyserver.com) gets certificates by itself:
+Most hosting services do HTTPS for you. Set `trustProxy: true` there, leave `host` alone, and skip the rest of this part.
+
+### With Caddy
+
+This is the easiest way on your own server. [Caddy](https://caddyserver.com) gets certificates by itself and renews them:
 
 ```text
 example.com {
@@ -44,7 +48,23 @@ Then set this in `ferrojs.config.ts`, so your app sees the visitor's real addres
 server: { host: "127.0.0.1", trustProxy: true, allowedHosts: ["example.com"] }
 ```
 
-Most hosting services do HTTPS for you. Set `trustProxy: true` there, but leave `host` alone.
+### With your own certificate
+
+If you already have certificate files, for example from your company or Cloudflare, FerroJS can speak HTTPS and HTTP/2 itself:
+
+```ts
+server: {
+  port: 443,
+  allowedHosts: ["example.com"],
+  https: { cert: "/etc/certs/example.com.pem", key: "/etc/certs/example.com.key", redirectPort: 80 },
+}
+```
+
+- `cert` must contain the whole chain, such as `fullchain.pem` from Let's Encrypt. Keep the key out of Git.
+- Visitors who arrive at `redirectPort` without HTTPS are sent to HTTPS.
+- FerroJS does not get or renew certificates. When the files change, it uses the new ones within seconds, without a restart.
+- Ports below 1024 often need extra rights on Linux. In Docker, map one instead: `-p 443:3000`, and leave out `port` and `redirectPort`.
+- `npm run dev` stays on HTTP.
 
 ## Health checks
 
@@ -56,6 +76,7 @@ Most hosting services do HTTPS for you. Set `trustProxy: true` there, but leave 
 - [ ] `npm run check` and `npm run build` finish without problems
 - [ ] Passwords are in variables, not in code
 - [ ] `allowedHosts` is set
+- [ ] `security.csp` is on, and no page reports a blocked file
 - [ ] `runtime.workers` fits your memory. Allow about 100 MB or more for each.
 - [ ] `site` is your real address
 - [ ] Supabase or Firebase rules allow only what visitors may do

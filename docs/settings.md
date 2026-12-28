@@ -36,6 +36,7 @@ Your address, without a path. Turns on the sitemap, `robots.txt` and canonical l
 | `trustProxy` | `false` | Turn on only behind your own proxy, such as nginx. Then visitor addresses and `https` are read from its headers. |
 | `shutdownTimeout` | `10000` | Time for running requests to finish when stopping |
 | `maxConnections` | `10000` | Open connections at once |
+| `https` | off | `{ cert, key, redirectPort }`: speak [HTTPS and HTTP/2](deploying.md#https) without a proxy |
 | `metrics` | `false` | Prometheus numbers at `/_ferro/metrics`. Do not make this address public. |
 
 ## `runtime`
@@ -55,10 +56,47 @@ Your address, without a path. Turns on the sitemap, `robots.txt` and canonical l
 |---|---|---|
 | `csrf` | `true` | Blocks forms sent from other websites. Server functions are always protected. |
 | `allowedOrigins` | `[]` | Sites that may send forms, call server functions and open WebSockets, such as `"https://admin.example.com"` |
+| `csp` | `false` | [A strict security policy](#a-strict-security-policy) |
 | `headers` | see below | Extra headers on every response |
 | `rateLimit` | off | `{ windowMs, max }`: requests per visitor address. Static files do not count. |
 
 FerroJS always sends `x-content-type-options: nosniff`, `referrer-policy: strict-origin-when-cross-origin` and `x-frame-options: SAMEORIGIN`. Set the same name in `headers` to change one.
+
+### A strict security policy
+
+If somebody manages to put code into your page, for example through a comment, this stops the browser from running it:
+
+```ts
+security: { csp: true }
+```
+
+FerroJS then sends a `Content-Security-Policy` header that allows only files from your own site and the scripts FerroJS made itself. Everything else is blocked until you allow it. So list the other sites that your pages use:
+
+```ts
+security: {
+  csp: {
+    "connect-src": ["https://abc.supabase.co", "wss://abc.supabase.co"], // called from the browser
+    "script-src": ["https://plausible.io"],
+    "img-src": ["https://images.example.com"], // hosts in images.remote are already allowed
+    "frame-src": ["https://www.youtube-nocookie.com"],
+  },
+}
+```
+
+If you write a script inside a page, mark it as yours. This works in pages and layouts, not in `"use client"` components:
+
+```tsx
+import { useNonce } from "ferrojs";
+
+export function Theme() {
+  return <script nonce={useNonce()} dangerouslySetInnerHTML={{ __html: "document.documentElement.dataset.js = '1'" }} />;
+}
+```
+
+- The policy works in `npm start`, not in `npm run dev`. Before you go online, open every kind of page and look for "Content Security Policy" in the browser's console.
+- Libraries that use `eval` do not work with it.
+- With `navigation.client`, a link to a page that has its own inline script loads that page in full.
+- It is a second wall, not the first. Still never put text from visitors into `dangerouslySetInnerHTML`.
 
 ## Others
 

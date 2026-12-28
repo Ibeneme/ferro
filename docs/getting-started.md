@@ -13,7 +13,7 @@ FerroJS lets you build websites with React. You write normal React in TypeScript
 Open a terminal and run:
 
 ```bash
-npx https://github.com/Ibeneme/ferro/releases/download/v0.3.0/create-ferrojs-0.3.0.tgz my-app
+npx https://github.com/Ibeneme/ferro/releases/download/v0.4.0/create-ferrojs-0.4.0.tgz my-app
 ```
 
 Add `--supabase` or `--firebase` at the end to start with one of them set up.
