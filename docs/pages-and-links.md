@@ -167,7 +167,7 @@ Put your best, full-size picture in `public`. On the live site, `Image`:
 - keeps the colours of phone photos, and turns photos the right way up
 - waits to load a picture until it is near the screen
 
-In our test, four large photos became 89 to 130 KB as WebP at 1600 pixels, and about half of that as AVIF, with no difference we could see.
+In our test, four large photos became 89 to 130 KB as WebP at 1600 pixels, and about half of that as AVIF. AVIF scored very slightly lower in measured likeness to the original.
 
 | Option | Meaning |
 |---|---|
