@@ -1,6 +1,6 @@
 // Actions, WebSockets, pictures and the small Preact mode in a real browser.
 import { expect, test } from "@playwright/test";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { copyApp, dev, ferro, png, start } from "./helpers.mjs";
@@ -13,6 +13,7 @@ for (const mode of ["production", "development"]) {
       const temp = await mkdtemp(path.join(os.tmpdir(), "ferro-browser-"));
       process.env.COUNT_FILE = path.join(temp, "count");
       process.env.NOTES_FILE = path.join(temp, "notes");
+      await mkdir(path.join(dir, "public"), { recursive: true });
       await writeFile(path.join(dir, "public/photo.png"), png(600, 450));
       if (mode === "production") {
         const { code, output } = await ferro(dir, "build");

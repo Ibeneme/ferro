@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -17,6 +17,7 @@ before(async () => {
   temp = await mkdtemp(path.join(os.tmpdir(), "ferro-features-"));
   process.env.COUNT_FILE = path.join(temp, "count");
   process.env.NOTES_FILE = path.join(temp, "notes");
+  await mkdir(path.join(dir, "public"), { recursive: true });
   await writeFile(path.join(dir, "public/photo.png"), png(1200, 900));
   const built = await ferro(dir, "build");
   assert.equal(built.code, 0, built.output);

@@ -353,14 +353,20 @@ impl Pool {
         self.connections.write().unwrap().retain(|c| !Arc::ptr_eq(c, connection));
     }
 
-    async fn pick(&self) -> Arc<Connection> {
+    /// Finds the least busy worker and counts the request, in one step: otherwise everyone who
+    /// arrives at the same moment gets the same worker.
+    async fn pick(&self, socket: bool) -> Arc<Connection> {
         loop {
             let best = {
-                let all = self.connections.read().unwrap();
-                all.iter()
+                let all = self.connections.write().unwrap();
+                let best = all
+                    .iter()
                     .filter(|c| !c.closed.load(SeqCst))
-                    .min_by_key(|c| c.in_flight.load(Relaxed) + c.sockets.load(Relaxed))
-                    .cloned()
+                    .min_by_key(|c| c.in_flight.load(Relaxed) + c.sockets.load(Relaxed));
+                if let Some(c) = best {
+                    if socket { &c.sockets } else { &c.in_flight }.fetch_add(1, SeqCst);
+                }
+                best.cloned()
             };
             match best {
                 Some(connection) => return connection,
@@ -395,14 +401,15 @@ impl Pool {
                 self.slots.clone().acquire_owned().await.map_err(|_| WorkerError::Crashed)?
             }
         };
-        let connection = self.pick().await;
         let payload = serde_json::to_vec(&head).map_err(|_| WorkerError::Failed)?;
+        let socket = head.socket;
+        // Counted from here. `response` below ends the count, so nothing may fail or wait in between.
+        let connection = self.pick(socket).await;
         let (head_tx, head_rx) = oneshot::channel();
         let (body_tx, body_rx) = mpsc::unbounded_channel();
         let upload_credit = Arc::new(Semaphore::new(WINDOW));
         let id = connection.next_id.fetch_add(1, Relaxed);
         let waiting = Arc::new(AtomicUsize::new(0));
-        let socket = head.socket;
         connection.exchanges.lock().unwrap().insert(
             id,
             Exchange {
@@ -414,7 +421,6 @@ impl Pool {
                 waiting: waiting.clone(),
             },
         );
-        if socket { &connection.sockets } else { &connection.in_flight }.fetch_add(1, SeqCst);
         // From here on, dropping `response` tells the worker to stop.
         let mut response = WorkerBody {
             connection: connection.clone(),
