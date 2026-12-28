@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+/* Your design settings. Each one becomes a Tailwind class, for example bg-accent. */
+@theme {
+  --color-accent: #c2410c;
+  --font-sans: ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Ordinary CSS works here too. */
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
