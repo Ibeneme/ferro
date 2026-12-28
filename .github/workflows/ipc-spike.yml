@@ -1,0 +1,25 @@
+name: IPC spike
+on:
+  workflow_dispatch:
+  push:
+    paths: ["benchmarks/ipc-spike/**", ".github/workflows/ipc-spike.yml"]
+permissions:
+  contents: read
+jobs:
+  run:
+    strategy:
+      matrix:
+        node: [24, 26]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: benchmarks/ipc-spike
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node --version && rustc --version && uname -a && lscpu
+      - run: rustc -O --edition 2021 main.rs -o target-spike
+      - run: ./target-spike
