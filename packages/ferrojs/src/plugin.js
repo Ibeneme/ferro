@@ -18,9 +18,9 @@ function routesModule(root, { routes, root: rootFiles }) {
   const name = (file) => JSON.stringify(relative(root, file));
   const boundary = (b) => (b ? `{ file: ${name(b.file)}, layouts: ${b.layouts}, load: ${lazy(b.file)} }` : "undefined");
   const entry = (r) => `{
-    id: ${JSON.stringify(r.id ?? "/_not-found")}, kind: ${JSON.stringify(r.kind ?? "page")}, file: ${r.file ? name(r.file) : '""'},
+    id: ${JSON.stringify(r.id ?? "/_not-found")}, file: ${r.file ? name(r.file) : '""'},
     segments: ${JSON.stringify(r.segments ?? [])},
-    page: ${r.kind === "page" ? lazy(r.file) : "undefined"}, handler: ${r.kind === "api" ? lazy(r.file) : "undefined"},
+    page: ${lazy(r.file)},
     layouts: [${r.layouts.map(lazy)}], layoutFiles: [${r.layouts.map(name)}],
     middleware: [${r.middleware.map(lazy)}], middlewareFiles: [${r.middleware.map(name)}],
     loading: ${lazy(r.loading)}, error: ${boundary(r.error)}, notFound: ${boundary(r.notFound)},
@@ -109,20 +109,26 @@ export function ferro({ root, state }) {
         }
       },
     },
-    load(id) {
-      if (id === `\0${ROUTES_ID}`) {
-        state.scan = scanRoutes(path.join(root, "app"));
-        return routesModule(root, state.scan);
-      }
-      if (id.startsWith(`\0${STYLES_ID}`)) {
-        const file = id.slice(STYLES_ID.length + 1);
-        // Vite drops a CSS Module when nobody uses its class names, so export them. The default
-        // export keeps Vite from removing this file as "only CSS", which would lose the mapping.
-        const lines = state.graph[file].css.map((css, i) =>
-          /\.module\.\w+$/.test(cleanId(css)) ? `export * as m${i} from ${JSON.stringify(css)};` : `import ${JSON.stringify(css)};`,
-        );
-        return `${lines.join("\n")}\nexport default 1;`;
-      }
+    load: {
+      order: "pre",
+      handler(id) {
+        // The server only needs to know which styles a page uses. Skipping their content means
+        // Tailwind runs once, for the browser. CSS Modules are kept for their class names.
+        if (isServer(this) && isCSSRequest(id) && !/\.module\.\w+$/.test(cleanId(id)) && !/[?&](url|raw|inline)\b/.test(id)) return "";
+        if (id === `\0${ROUTES_ID}`) {
+          state.scan = scanRoutes(path.join(root, "app"));
+          return routesModule(root, state.scan);
+        }
+        if (id.startsWith(`\0${STYLES_ID}`)) {
+          const file = id.slice(STYLES_ID.length + 1);
+          // Vite drops a CSS Module when nobody uses its class names, so export them. The default
+          // export keeps Vite from removing this file as "only CSS", which would lose the mapping.
+          const lines = state.graph[file].css.map((css, i) =>
+            /\.module\.\w+$/.test(cleanId(css)) ? `export * as m${i} from ${JSON.stringify(css)};` : `import ${JSON.stringify(css)};`,
+          );
+          return `${lines.join("\n")}\nexport default 1;`;
+        }
+      },
     },
     transform(code, id) {
       const file = cleanId(id);

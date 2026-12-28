@@ -26,6 +26,14 @@ The page is shared by all visitors, so it cannot depend on one person's cookies.
 
 Add `paths()` to list the pages, or use `render = "dynamic"`.
 
+### `FerroJS has no API routes since version 0.2`
+
+Remove the `route.ts` file, and call your API, Firebase or Supabase directly. See [Data](data.md).
+
+### The browser blocks my API call (CORS)
+
+Allow your website's address in the settings of the API, or call the API in `load`.
+
 ### My change does not show after `npm start`
 
 `npm start` runs the last build. Run `npm run build` again.

@@ -10,6 +10,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "ferrojs";
 
 export default defineConfig({
+  site: "https://example.com",
   server: { port: 8080, allowedHosts: ["example.com", "www.example.com"] },
   runtime: { workers: 4 },
   security: { rateLimit: { windowMs: 60_000, max: 300 } },
@@ -19,6 +20,10 @@ export default defineConfig({
 ```
 
 Sizes are text such as `"512KB"`, `"1MB"` or `"1GB"`. Times are in milliseconds, except in `cache`, which uses seconds.
+
+## `site`
+
+Your address, without a path. Turns on the sitemap, `robots.txt` and canonical links. See [SEO](seo.md).
 
 ## `server`
 

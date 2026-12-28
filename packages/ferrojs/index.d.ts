@@ -39,21 +39,38 @@ export interface ErrorProps {
   error: { message: string; /** Matches the ID in the server log. */ digest: string };
 }
 
-/** The second argument of an API handler. */
-export type RouteContext<Path extends string = string> = Omit<LoadArgs<Path>, "request">;
-
+/** Text that starts with "/" becomes a full address when `site` is set in ferrojs.config. */
 export interface Metadata {
   title?: string | { default?: string; template?: string };
   description?: string;
+  /** The main address of this page. Filled in automatically when `site` is set. */
   canonical?: string;
   icon?: string;
+  /** For example "noindex" to keep the page out of search results and the sitemap. */
   robots?: string;
+  author?: string;
+  /** When the content last changed. Shown in the sitemap. */
+  modified?: string;
   themeColor?: string;
   viewport?: string;
-  /** Other languages of this page: `{ fr: "https://example.com/fr" }`. */
+  /** The same page in other languages: `{ en: "/about", fr: "/fr/about" }`. */
   languages?: Record<string, string>;
-  openGraph?: { title?: string; description?: string; url?: string; type?: string; siteName?: string; images?: string[] };
+  /** Preview when a link is shared. Title, description and address are filled in. */
+  openGraph?: {
+    title?: string;
+    description?: string;
+    url?: string;
+    type?: string;
+    siteName?: string;
+    locale?: string;
+    publishedTime?: string;
+    modifiedTime?: string;
+    images?: (string | { url: string; width?: number; height?: number; alt?: string })[];
+  };
   twitter?: { card?: string; title?: string; description?: string; image?: string };
+  /** Codes that prove you own the site. */
+  verification?: { google?: string; bing?: string };
+  /** Structured data from schema.org. */
   jsonLd?: object | object[];
 }
 
@@ -76,6 +93,8 @@ export interface CachePolicy {
 export type Middleware = (request: Request, next: (request?: Request) => Promise<Response>) => Response | Promise<Response>;
 
 export interface FerroConfig {
+  /** Your address, such as "https://example.com". Turns on the sitemap, robots.txt and canonical links. */
+  site?: string;
   server?: {
     host?: string;
     port?: number;

@@ -9,6 +9,8 @@ Built with [FerroJS](https://github.com/Ibeneme/ferro).
 | `npm run build` | Prepares the app for real visitors |
 | `npm start` | Runs the built app with the Rust server |
 
+Before you go online, put your real address in `site` in `ferrojs.config.ts`.
+
 ## Folders
 
 ```text
@@ -18,7 +20,6 @@ app/              Pages. Each folder is part of the address.
   global.css      Tailwind and site-wide styles
   about/page.tsx  /about
   blog/[slug]/    /blog/anything
-  api/            Endpoints that return data
 components/       Pieces you reuse on many pages
   ui/             Small ones, such as buttons and cards
 lib/              Data and helper functions

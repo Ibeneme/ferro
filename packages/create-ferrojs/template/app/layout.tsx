@@ -8,6 +8,7 @@ export const metadata: Metadata = {
   title: { default: "My app", template: "%s | My app" },
   description: "Built with FerroJS",
   icon: "/favicon.svg",
+  openGraph: { siteName: "My app" },
 };
 
 export default function RootLayout({ children }: LayoutProps) {

@@ -54,7 +54,7 @@ export function GoHome() {
 }
 ```
 
-On the server, in `load`, middleware or an API route, use `redirect("/login")` from `ferrojs`.
+On the server, in `load` or middleware, use `redirect("/login")` from `ferrojs`.
 
 ## Pages with changing addresses
 
@@ -111,8 +111,7 @@ import type { Metadata } from "ferrojs";
 export const metadata: Metadata = {
   title: "Pricing",
   description: "What it costs",
-  canonical: "https://example.com/pricing",
-  openGraph: { images: ["https://example.com/pricing.png"] },
+  openGraph: { images: ["/pricing.png"] },
 };
 
 export default function PricingPage() {
@@ -124,7 +123,7 @@ The layout can set a pattern for all titles: `title: { default: "My app", templa
 
 When the title depends on data, export a function: `export const metadata = ({ data }: MetadataArgs<typeof load>) => ({ title: data.name })`.
 
-Other fields: `robots`, `icon`, `themeColor`, `viewport`, `languages`, `twitter` and `jsonLd`. For a sitemap or `robots.txt`, put the file in `public`, or make `app/sitemap.xml/route.ts`.
+Sitemap, canonical links and sharing previews are made for you. See [SEO](seo.md) for all fields.
 
 ## Missing pages and errors
 

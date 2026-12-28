@@ -12,8 +12,7 @@ my-app/
 │   ├── error.tsx           Shown when a page fails
 │   ├── about/page.tsx      /about
 │   ├── blog/page.tsx       /blog
-│   ├── blog/[slug]/page.tsx   /blog/anything
-│   └── api/hello/route.ts  /api/hello, returns data instead of a page
+│   └── blog/[slug]/page.tsx   /blog/anything
 ├── components/             Pieces used on several pages
 │   ├── Header.tsx
 │   ├── Counter.tsx
@@ -34,7 +33,8 @@ Only `app` and `public` have special meaning. `components` and `lib` are a sugge
 | A new page | `app/<address>/page.tsx` |
 | Something used on many pages | `components/` |
 | A button, input or card | `components/ui/` |
-| Code that reads a database | `lib/`, in a file ending in `.server.ts` |
+| Code that calls an API, Firebase or Supabase | `lib/` |
+| Code with a secret key | `lib/`, in a file ending in `.server.ts` |
 | A photo or logo | `public/` |
 | Something on every page | `app/layout.tsx` |
 
@@ -44,7 +44,6 @@ Only `app` and `public` have special meaning. `components` and `lib` are a sugge
 |---|---|
 | `page.tsx` | A page people can visit |
 | `layout.tsx` | Wraps the pages in its folder and in deeper folders |
-| `route.ts` | An API endpoint |
 | `loading.tsx` | Shown while a page waits for slow data |
 | `error.tsx` | Shown when something fails |
 | `not-found.tsx` | Shown for missing things |

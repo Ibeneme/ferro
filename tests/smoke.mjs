@@ -28,7 +28,6 @@ try {
   }
   assert.match(await (await get("/")).text(), /Your app is running/);
   assert.match(await (await get("/blog/hello-world")).text(), /Hello, world/);
-  assert.deepEqual(await (await get("/api/hello?name=Ada")).json(), { message: "Hello, Ada" });
   console.log(`\nThe new app works: ${app}`);
 } finally {
   if (windows) execFileSync("taskkill", ["/pid", String(server.pid), "/T", "/F"]);

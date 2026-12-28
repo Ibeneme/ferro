@@ -4,7 +4,7 @@ import { renderToPipeableStream, renderToStaticMarkup } from "react-dom/server";
 import { PassThrough, Readable } from "node:stream";
 import { NotFoundError, RedirectError } from "./index.js";
 import { RenderContext } from "./context.js";
-import { mergeMetadata, metadataElements } from "./metadata.js";
+import { mergeMetadata, metadataElements, resolveMetadata } from "./metadata.js";
 
 const HTML = ["content-type", "text/html; charset=utf-8"];
 
@@ -38,15 +38,14 @@ function sharedRequest(url, routeId, mode, signal) {
 
 /** Works out how a route behaves from what its file exports. */
 export function routeSettings(route, modules) {
-  const own = modules.page ?? modules.handler;
+  const own = modules.page;
   const hasLoad = [own, ...modules.layouts].some((m) => m.load);
-  const isPlain = route.kind === "page" && !hasLoad && route.segments.every((s) => s.kind === "static");
+  const isPlain = !hasLoad && route.segments.every((s) => s.kind === "static");
   const mode = own.render ?? (isPlain ? "static" : "dynamic");
   const fail = (message) => {
     throw new Error(`${route.id}: ${message}`);
   };
   if (!["static", "incremental", "dynamic"].includes(mode)) fail(`render must be "static", "incremental" or "dynamic", not ${JSON.stringify(mode)}.`);
-  if (route.kind === "api" && mode === "static") fail(`an API route cannot be "static". Use "incremental" to cache its GET response.`);
   const cache = own.cache;
   if (mode === "incremental") {
     if (!Number.isInteger(cache?.maxAge) || cache.maxAge < 0) fail(`render = "incremental" also needs: export const cache = { maxAge: 60 }`);
@@ -60,20 +59,20 @@ export function routeSettings(route, modules) {
 
 const importAll = async (route) => {
   const get = (load) => load?.();
-  const [page, handler, loading, error, notFound, layouts, middleware] = await Promise.all([
-    get(route.page), get(route.handler), get(route.loading), get(route.error?.load), get(route.notFound?.load),
+  const [page, loading, error, notFound, layouts, middleware] = await Promise.all([
+    get(route.page), get(route.loading), get(route.error?.load), get(route.notFound?.load),
     Promise.all(route.layouts.map(get)), Promise.all(route.middleware.map(get)),
   ]);
   for (const [file, module] of [[route.file, page], ...route.layoutFiles.map((f, i) => [f, layouts[i]])]) {
     if (module && typeof module.default !== "function") throw new Error(`${file} must have a default export that is a React component.`);
   }
-  return { page, handler, loading, error, notFound, layouts, middleware };
+  return { page, loading, error, notFound, layouts, middleware };
 };
 
 /**
  * @param app      the generated route table: { routes, root }
  * @param assets   { runtime, island(id), css(file) }
- * @param options  { dev, devHead, navigation, prerendered(pathname) }
+ * @param options  { dev, devHead, navigation, site, prerendered(pathname) }
  */
 export function createHandler(app, assets, options = {}) {
   const routes = new Map(app.routes.map((r) => [r.id, r]));
@@ -95,7 +94,7 @@ export function createHandler(app, assets, options = {}) {
     const modules = await load(route);
     const { mode } = routeSettings(route, modules);
     const run = async (req) => {
-      if (route.kind === "page" && req.method !== "GET" && req.method !== "HEAD") {
+      if (req.method !== "GET" && req.method !== "HEAD") {
         return { status: 405, headers: [["allow", "GET, HEAD"]], body: "Method not allowed" };
       }
       if (mode === "static" && !cached && !options.dev) {
@@ -104,9 +103,7 @@ export function createHandler(app, assets, options = {}) {
         return html ? { status: 200, headers: [HTML], body: html } : renderNotFound(route, modules, params, req, requestId);
       }
       const input = cached || mode === "static" ? sharedRequest(req.url, route.id, mode, req.signal) : req;
-      return route.kind === "api"
-        ? callHandler(route, modules.handler, params, input, requestId)
-        : renderPage(route, modules, params, input, requestId, cached || mode !== "dynamic");
+      return renderPage(route, modules, params, input, requestId, cached || mode !== "dynamic");
     };
     if (modules.middleware.length === 0 || cached) return run(request);
 
@@ -125,28 +122,6 @@ export function createHandler(app, assets, options = {}) {
       return fromResponse(await chain(request));
     } catch (error) {
       return renderFailure(error, route, modules, [], params, request, requestId);
-    }
-  }
-
-  async function callHandler(route, module, params, request, requestId) {
-    const method = request.method;
-    const names = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
-    const handler = module[method] ?? (method === "HEAD" ? module.GET : undefined);
-    if (!handler) {
-      const allow = names.filter((n) => module[n] || (n === "HEAD" && module.GET) || n === "OPTIONS").join(", ");
-      return { status: method === "OPTIONS" ? 204 : 405, headers: [["allow", allow]], body: "" };
-    }
-    try {
-      const response = await handler(request, { params, signal: request.signal });
-      if (!(response instanceof Response)) throw new Error(`${method} in ${route.file} must return a Response, for example Response.json(data).`);
-      return fromResponse(response);
-    } catch (error) {
-      if (error instanceof Response) return fromResponse(error);
-      if (error instanceof RedirectError) return { status: error.status, headers: [["location", error.location]], body: "" };
-      if (error instanceof NotFoundError) return fromResponse(Response.json({ error: "Not found" }, { status: 404 }));
-      if (options.dev) throw error;
-      console.error(`[${requestId}] ${method} ${route.id}:`, error);
-      return fromResponse(Response.json({ error: "Internal server error", requestId }, { status: 500 }));
     }
   }
 
@@ -221,6 +196,10 @@ export function createHandler(app, assets, options = {}) {
       pathname: new URL(request.url).pathname,
     };
     const styles = [...new Set(files.flatMap((f) => assets.css(f)))];
+    const url = new URL(request.url);
+    // Only an incremental page is known to change with its (declared) query.
+    const address = url.pathname + (modules.page?.render === "incremental" ? url.search : "");
+    const meta = resolveMetadata(mergeMetadata(metadata), options.site, status === 200 ? address : null);
     const extras = [];
     if (options.navigation?.prefetch !== false) {
       // Browsers that support this load a link when the visitor is about to click it. It is data, not a script.
@@ -235,8 +214,14 @@ export function createHandler(app, assets, options = {}) {
       Fragment,
       null,
       options.devHead && h("script", { type: "module", dangerouslySetInnerHTML: { __html: options.devHead } }),
-      metadataElements(mergeMetadata(metadata)),
-      styles.map((href) => h("link", { key: href, rel: "stylesheet", href, precedence: "default" })),
+      metadataElements(meta),
+      styles.map((href) => {
+        // A small stylesheet inside the page saves a request before anything can be shown.
+        const css = assets.inline?.[href];
+        return css
+          ? h("style", { key: href, href, precedence: "default" }, css)
+          : h("link", { key: href, rel: "stylesheet", href, precedence: "default" });
+      }),
       content,
       extras,
     );
@@ -250,7 +235,7 @@ export function createHandler(app, assets, options = {}) {
       let lateErrors = 0;
       const ready = () => {
         shellSent = true;
-        resolve({ status, headers: [HTML], body: { pipe: stream.pipe, tail: () => (lateErrors ? lateErrorHtml(modules, params, requestId) : "") } });
+        resolve({ status, meta, headers: [HTML], body: { pipe: stream.pipe, tail: () => (lateErrors ? lateErrorHtml(modules, params, requestId) : "") } });
       };
       const stream = renderToPipeableStream(h(RenderContext, { value: page }, tree), {
         onShellReady: complete ? undefined : ready,

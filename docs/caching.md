@@ -66,20 +66,32 @@ When 500 people ask for the same missing page at once, it is made once.
 
 ### Clear a page when data changes
 
-```ts
-// app/api/products/route.ts
-import { revalidatePath, revalidateTag } from "ferrojs";
+The simplest way is a short `maxAge`. To clear a page at once, let your database or admin tool call an address of your site, protected by a secret:
 
-export async function POST(request: Request) {
+```ts
+// app/refresh/middleware.ts
+import { timingSafeEqual } from "node:crypto";
+import { defineMiddleware, revalidateTag } from "ferrojs";
+
+export default defineMiddleware(async (request) => {
+  const secret = Buffer.from(process.env.REFRESH_SECRET ?? "");
+  const given = Buffer.from(request.headers.get("x-refresh-secret") ?? "");
+  if (!secret.length || secret.length !== given.length || !timingSafeEqual(secret, given)) {
+    return new Response("Not allowed", { status: 403 });
+  }
   const { id } = await request.json();
-  // Check who is asking, then save the change here.
   await revalidateTag(`product:${id}`);
-  await revalidatePath("/shop");
-  return Response.json({ ok: true });
-}
+  return new Response("Cleared");
+});
 ```
 
-The next visitor gets a new page.
+```tsx
+// app/refresh/page.tsx
+export const render = "dynamic";
+export default () => null;
+```
+
+Supabase [Database Webhooks](https://supabase.com/docs/guides/database/webhooks) can call it whenever a row changes. `revalidatePath("/shop/1")` clears by address instead.
 
 ### Private data is safe
 

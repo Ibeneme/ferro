@@ -65,7 +65,7 @@ Only `LikeButton` is sent to the browser, together with React itself. A page wit
 | `onClick`, `onChange` | Yes |
 | `window`, `localStorage` | Yes |
 | Text, pictures, links | No |
-| A normal `<form action="...">` | No |
+| A normal `<form action="...">` that another service receives | No |
 
 Forget it, and `npm run dev` prints a hint naming the file.
 
@@ -121,7 +121,7 @@ export function Accordion({ title, children }: { title: string; children: ReactN
 Each interactive component on a page is separate. React context does not cross from one to another. You can:
 
 - put them inside one parent that has `"use client"`; inside it, context works normally
-- or use a small store package such as Zustand or Nano Stores, imported by both
+- or use a store such as Zustand, imported by both. See [the example](data.md#in-the-browser-with-a-state-library).
 
 ## Use packages from npm
 

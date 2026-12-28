@@ -43,7 +43,6 @@ const pages = {
   "Cached page": ["/cached/1", {}, "Cached 1"],
   "Cached page, gzip": ["/cached/1", gzip, "Cached 1"],
   "Dynamic page": ["/dynamic", { cookie: "user=ada" }, "Dynamic ada"],
-  "API route": ["/api?name=ada", {}, '{"hello":"ada"}'],
 };
 
 function memory(pid) {
@@ -87,7 +86,7 @@ for (let round = 0; round < ROUNDS; round++) {
     });
     try {
       const base = `http://127.0.0.1:${PORT}`;
-      while (!(await get(`${base}/api?name=a`).then((r) => r.ok, () => false))) {
+      while (!(await get(`${base}/dynamic`).then((r) => r.ok, () => false))) {
         assert.ok(performance.now() - started < 30_000, `${name} did not start`);
         await sleep(10);
       }

@@ -1,12 +1,21 @@
-# Loading data
+# Data, APIs, Firebase and Supabase
 
-## Show data on a page
+FerroJS has no API routes of its own. Your app talks **directly** to your API, Firebase, Supabase or any other service. There are two places to do it:
 
-Export a function called `load`. It runs on the server before the page is shown. What it returns arrives as `data`:
+| Where | Use it for | How |
+|---|---|---|
+| On the server, before the page is shown | Things visitors and Google should see at once | `load` |
+| In the browser, after the page is shown | Clicks, forms, live changes, logged-in users | a `"use client"` component |
+
+## On the server: `load`
+
+Export a function called `load`. What it returns arrives as `data`:
 
 ```tsx
 // app/users/page.tsx
-import type { LoadArgs, PageProps } from "ferrojs";
+import type { LoadArgs, Metadata, PageProps } from "ferrojs";
+
+export const metadata: Metadata = { title: "Users", description: "Everyone who works here." };
 
 interface User {
   id: number;
@@ -21,11 +30,14 @@ export async function load({ signal }: LoadArgs) {
 
 export default function UsersPage({ data }: PageProps<typeof load>) {
   return (
-    <ul>
-      {data.users.map((user) => (
-        <li key={user.id}>{user.name}</li>
-      ))}
-    </ul>
+    <>
+      <h1>Users</h1>
+      <ul>
+        {data.users.map((user) => (
+          <li key={user.id}>{user.name}</li>
+        ))}
+      </ul>
+    </>
   );
 }
 ```
@@ -40,33 +52,206 @@ Layouts can have `load` too. All of them run at the same time.
 
 A page with `load` runs for every visitor. If its content is the same for everyone, make it much faster with one line: see [Speed and caching](caching.md).
 
-## Use a database
+## In the browser: call the API yourself
 
-Any npm package works. Put the code in a file ending in `.server.ts`. The build then stops if that file is ever about to be sent to the browser.
+```tsx
+// components/UserSearch.tsx
+"use client";
 
-```ts
-import postgres from "postgres";
+import { useState, type FormEvent } from "react";
 
-export const sql = postgres(process.env.DATABASE_URL!);
+export function UserSearch() {
+  const [names, setNames] = useState<string[]>([]);
+  const [error, setError] = useState("");
+
+  async function search(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    const name = new FormData(event.currentTarget).get("name");
+    try {
+      const response = await fetch(`https://jsonplaceholder.typicode.com/users?username=${encodeURIComponent(String(name))}`);
+      if (!response.ok) throw new Error(`Status ${response.status}`);
+      const users: { name: string }[] = await response.json();
+      setNames(users.map((user) => user.name));
+    } catch {
+      setError("The search did not work. Please try again.");
+    }
+  }
+
+  return (
+    <form onSubmit={search}>
+      <label>
+        Username <input name="name" required />
+      </label>
+      <button>Search</button>
+      <p role="alert">{error}</p>
+      <ul>
+        {names.map((name) => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
+    </form>
+  );
+}
 ```
 
-Each worker process opens its own connections. With 8 workers and a pool of 10, that is up to 80, so keep the pool small.
+The API must allow calls from your website. This is called CORS, and it is a setting of the API. If the API cannot do that, call it in `load` instead, where CORS does not apply.
 
-## Passwords and keys
+## In the browser: with a state library
 
-Put them in a file called `.env`, which is never sent to GitHub:
+Any React state library works. [Zustand](https://zustand.docs.pmnd.rs) is small. Interactive components that import the same store share its data, even in different places on the page:
+
+```bash
+npm install zustand
+```
+
+```ts
+// lib/cart.ts
+import { create } from "zustand";
+
+interface Cart {
+  items: string[];
+  add: (item: string) => void;
+}
+
+export const useCart = create<Cart>((set) => ({
+  items: [],
+  add: (item) => set((cart) => ({ items: [...cart.items, item] })),
+}));
+```
+
+```tsx
+// components/CartButtons.tsx
+"use client";
+
+import { useCart } from "@/lib/cart";
+
+export function AddToCart({ item }: { item: string }) {
+  const add = useCart((cart) => cart.add);
+  return <button onClick={() => add(item)}>Add {item}</button>;
+}
+
+export function CartCount() {
+  const count = useCart((cart) => cart.items.length);
+  return <p>{count} in your cart</p>;
+}
+```
+
+A link opens a new page, which starts the store again. To keep it, use Zustand's [persist](https://zustand.docs.pmnd.rs/integrations/persisting-store-data).
+
+**Use stores only in `"use client"` components.** On the server, one store would be shared by all visitors.
+
+[TanStack Query](https://tanstack.com/query) loads, keeps and refreshes API data. Put its provider in the same interactive component that uses it:
+
+```tsx
+// components/Todos.tsx
+"use client";
+
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+
+function List() {
+  const { data, error, isPending } = useQuery({
+    queryKey: ["todos"],
+    queryFn: async () => {
+      const response = await fetch("https://jsonplaceholder.typicode.com/todos?_limit=5");
+      if (!response.ok) throw new Error(`Status ${response.status}`);
+      return (await response.json()) as { id: number; title: string }[];
+    },
+  });
+  if (isPending) return <p>Loading...</p>;
+  if (error) return <p role="alert">Could not load the list.</p>;
+  return (
+    <ul>
+      {data.map((todo) => (
+        <li key={todo.id}>{todo.title}</li>
+      ))}
+    </ul>
+  );
+}
+
+export function Todos() {
+  const [client] = useState(() => new QueryClient());
+  return (
+    <QueryClientProvider client={client}>
+      <List />
+    </QueryClientProvider>
+  );
+}
+```
+
+## Supabase
+
+Start a new app with Supabase ready to use:
+
+```bash
+npx https://github.com/Ibeneme/ferro/releases/download/v0.2.0/create-ferrojs-0.2.0.tgz my-app --supabase
+```
+
+Open `/notes` in your app. It shows the steps: create a project, run `notes.sql`, and copy two values into `.env`.
+
+To add it to an app you already have, run `npm install @supabase/supabase-js` and create:
+
+```ts
+import { createClient } from "@supabase/supabase-js";
+
+export const supabase = createClient(
+  import.meta.env.FERRO_PUBLIC_SUPABASE_URL,
+  import.meta.env.FERRO_PUBLIC_SUPABASE_KEY,
+);
+```
+
+The same file works in `load` and in the browser. Logins, live updates and file storage work in the browser as the [Supabase docs](https://supabase.com/docs/reference/javascript) describe.
+
+## Firebase
+
+```bash
+npx https://github.com/Ibeneme/ferro/releases/download/v0.2.0/create-ferrojs-0.2.0.tgz my-app --firebase
+```
+
+Open `/notes` and follow the steps there.
+
+To add it to an app you already have, run `npm install firebase` and create:
+
+```ts
+import { getApps, initializeApp } from "firebase/app";
+import { getFirestore } from "firebase/firestore/lite";
+
+const app = getApps()[0] ?? initializeApp({
+  apiKey: import.meta.env.FERRO_PUBLIC_FIREBASE_API_KEY,
+  projectId: import.meta.env.FERRO_PUBLIC_FIREBASE_PROJECT_ID,
+  appId: import.meta.env.FERRO_PUBLIC_FIREBASE_APP_ID,
+});
+
+export const db = getFirestore(app);
+```
+
+`firestore/lite` reads and writes. For live updates use `firebase/firestore`, which is larger. Use `firebase/auth` for logins in the browser.
+
+## Keep your data safe
+
+- **Keys in the browser are public.** That is normal for the Supabase publishable key and the Firebase config. Your **rules** protect the data: Row Level Security in Supabase, Security Rules in Firebase. Without rules, anyone can read or delete everything.
+- **Never** put a Supabase `secret` or `service_role` key, a Firebase service account, or a paid API key (Stripe, OpenAI) in a name that starts with `FERRO_PUBLIC_`.
+- The notes example lets anyone add a note, so that you can try it at once. Its rules file says what to change before you go online.
+- **A login in the browser is not known to `load`.** Supabase and Firebase keep it in the browser. Load private data in a `"use client"` component, where the login is known.
+
+## Secret keys
+
+Put them in `.env`, which is never sent to GitHub:
 
 ```text
-DATABASE_URL=postgres://...
-FERRO_PUBLIC_SITE_NAME=My app
+STRIPE_KEY=sk_...
+FERRO_PUBLIC_API_URL=https://api.example.com
 ```
 
 | Name | Where you can read it |
 |---|---|
-| `DATABASE_URL` | Server only, with `process.env.DATABASE_URL` |
-| `FERRO_PUBLIC_...` | Everywhere, with `import.meta.env.FERRO_PUBLIC_SITE_NAME`. **Everyone can see it.** |
+| `STRIPE_KEY` | Server only, with `process.env.STRIPE_KEY` in `load` |
+| `FERRO_PUBLIC_...` | Everywhere, with `import.meta.env.FERRO_PUBLIC_API_URL`. **Everyone can see it.** |
 
-The build stops if an interactive component reads `process.env`. Public values are fixed when you run `build`; others are read when the server starts.
+The build stops if an interactive component reads `process.env`. Name files with secret code `something.server.ts`; the build stops if one is about to be sent to the browser. Public values are fixed when you run `build`; others are read when the server starts.
+
+`load` can only read. To **do** something with a secret key, such as taking a payment, you need a small server function outside FerroJS: a [Supabase Edge Function](https://supabase.com/docs/guides/functions), a [Firebase Cloud Function](https://firebase.google.com/docs/functions), or your own API.
 
 ## Show the page before slow data is ready
 
@@ -115,65 +300,9 @@ export default function OrderPage({ data }: PageProps<typeof load>) {
 }
 ```
 
-## API routes
+## Protect a folder with middleware
 
-A `route.ts` file returns data instead of a page. Export a function for each HTTP method:
-
-```ts
-// app/api/notes/route.ts
-const notes: string[] = [];
-
-export function GET() {
-  return Response.json(notes);
-}
-
-export async function POST(request: Request) {
-  const body = await request.json();
-  if (typeof body?.text !== "string" || body.text.length > 500) {
-    return Response.json({ error: "text is required, up to 500 characters" }, { status: 400 });
-  }
-  notes.push(body.text);
-  return Response.json({ ok: true }, { status: 201 });
-}
-```
-
-The list above is only for learning. Each worker has its own memory and forgets it when it restarts. Use a database for anything real.
-
-A folder can hold `page.tsx` or `route.ts`, not both.
-
-## Forms
-
-A normal HTML form works without any JavaScript. Send it to an API route and redirect afterwards. The starter app's contact page shows this: `app/contact/page.tsx` and `app/api/contact/route.ts`.
-
-Forms posted from other websites are blocked for you. That protects visitors who are logged in. In `npm run dev` this check is off.
-
-**Always check what arrives.** The `required` in your HTML is only a convenience; anyone can send anything.
-
-## Cookies and logins
-
-Read cookies with `getCookies(request)`. Set them with a header:
-
-```ts
-// app/api/login/route.ts
-import { randomUUID } from "node:crypto";
-
-export async function POST(request: Request) {
-  const form = await request.formData();
-  // Check the email and password against your database here.
-  if (!form.get("email")) return new Response("Email is required", { status: 400 });
-
-  const session = randomUUID(); // Save this in your database next to the user.
-  return new Response(null, {
-    status: 303,
-    headers: {
-      location: "/members",
-      "set-cookie": `session=${session}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800`,
-    },
-  });
-}
-```
-
-To protect a whole folder, add `middleware.ts`:
+`middleware.ts` runs on the server before every page in its folder and in deeper folders:
 
 ```ts
 // app/members/middleware.ts
@@ -181,8 +310,8 @@ import { defineMiddleware, getCookies, redirect } from "ferrojs";
 
 export default defineMiddleware(async (request, next) => {
   const { session } = getCookies(request);
-  // Look the session up in your database here. A cookie alone proves nothing.
-  if (!session) redirect("/login");
+  // Look the session up in your login service here. A cookie alone proves nothing.
+  if (!session) redirect("/");
   return next();
 });
 ```
@@ -194,6 +323,6 @@ export default function MembersPage() {
 }
 ```
 
-Middleware guards the pages in its folder and in deeper folders. **It does not guard API routes elsewhere**, so check the session there too. For real apps, use a login package that works with standard `Request` and `Response` objects instead of writing your own.
+This needs a login service that uses cookies. With Supabase or Firebase logins in the browser, protect the **data** with rules instead.
 
-Next: [Deploying](deploying.md)
+Next: [SEO](seo.md)

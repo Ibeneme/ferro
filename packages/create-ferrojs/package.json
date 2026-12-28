@@ -1,12 +1,12 @@
 {
   "name": "create-ferrojs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Create a new FerroJS app",
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/Ibeneme/ferro.git", "directory": "packages/create-ferrojs" },
   "type": "module",
   "bin": { "create-ferrojs": "index.js" },
-  "files": ["index.js", "template", "LICENSE"],
+  "files": ["index.js", "template", "with-firebase", "with-supabase", "LICENSE"],
   "engines": { "node": ">=22.12" },
-  "ferrojs": "https://github.com/Ibeneme/ferro/releases/download/v0.1.0/ferrojs-0.1.0.tgz"
+  "ferrojs": "https://github.com/Ibeneme/ferro/releases/download/v0.2.0/ferrojs-0.2.0.tgz"
 }

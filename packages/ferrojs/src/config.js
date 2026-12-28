@@ -17,6 +17,7 @@ const is = {
 };
 
 const SCHEMA = {
+  site: [(v) => /^https?:\/\/[^/?#]+$/.test(v) && URL.canParse(v), 'your address without a path, such as "https://example.com"'],
   server: {
     host: is.string, port: is.port, shutdownTimeout: is.count, bodyLimit: is.size, maxConnections: is.positive,
     trustProxy: is.boolean, allowedHosts: is.strings, metrics: is.boolean,

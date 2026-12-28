@@ -57,7 +57,8 @@ Most hosting services do HTTPS for you. Set `trustProxy: true` there, but leave 
 - [ ] Passwords are in variables, not in code
 - [ ] `allowedHosts` is set
 - [ ] `runtime.workers` fits your memory. Allow about 100 MB or more for each.
-- [ ] Every API route that changes something checks who is asking
+- [ ] `site` is your real address
+- [ ] Supabase or Firebase rules allow only what visitors may do
 
 ## More than one server
 

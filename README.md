@@ -3,8 +3,10 @@
 **Ship less, feel instant.** Build websites with ordinary React and TypeScript, served by an engine written in Rust.
 
 ```bash
-npx https://github.com/Ibeneme/ferro/releases/download/v0.1.0/create-ferrojs-0.1.0.tgz my-app
+npx https://github.com/Ibeneme/ferro/releases/download/v0.2.0/create-ferrojs-0.2.0.tgz my-app
 ```
+
+Add `--supabase` or `--firebase` to start with one of them set up.
 
 ```bash
 cd my-app
@@ -14,7 +16,7 @@ npm run dev
 
 Open <http://localhost:3000>. You need Node.js 22.12 or newer. You do not need Rust.
 
-> **Version 0.1 is a first release.** It is well tested automatically, but has not run real production sites yet. See [what is missing](docs/limitations.md).
+> **Version 0.2 is an early release.** It is well tested automatically, but has not run real production sites yet. See [what is missing](docs/limitations.md).
 
 ## What a page looks like
 
@@ -42,11 +44,13 @@ export default function ProductPage({ data }: PageProps<typeof load>) {
 
 - **React as you know it**, in `.tsx`, `.jsx`, `.ts` or `.js`
 - **Folders become pages**, with layouts, loading and error pages, and middleware
-- **Tailwind CSS**, normal CSS and CSS Modules
+- **Tailwind CSS, set up from the start**, plus normal CSS and CSS Modules
+- **SEO built in**: sitemap, canonical links, sharing previews, and a check for mistakes in every build
+- **Firebase, Supabase or your own API**, called directly
 - **No JavaScript by default.** Only components marked `"use client"` are sent to the browser
 - **Finished pages served by Rust**, from memory, without running JavaScript
 - **A site that stays up** when a page crashes, freezes or leaks memory
-- **API routes, forms, streaming**, and protection against forms from other websites
+- **Streaming**, so visitors see the page before slow data is ready
 
 ## Documentation
 

@@ -42,7 +42,7 @@ test("pages, parameters, data, streaming and errors", async () => {
   assert.match(await boom.text(), /secret-detail/, "developers see the real error");
 });
 
-test("API routes, redirects and middleware", async () => {
+test("redirects and middleware", async () => {
   assert.equal(await app.text("/api/echo", { method: "POST", body: "héllo" }), "héllo");
   assert.equal((await app.get("/api/echo", { method: "PUT" })).status, 405);
   assert.deepEqual((await app.get("/api/cookies")).headers.getSetCookie(), ["a=1", "b=2; Path=/"]);

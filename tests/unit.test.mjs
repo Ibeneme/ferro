@@ -5,7 +5,8 @@ import path from "node:path";
 import test from "node:test";
 import { parseSize, serverConfig, validate } from "../packages/ferrojs/src/config.js";
 import { getCookies } from "../packages/ferrojs/src/index.js";
-import { mergeMetadata } from "../packages/ferrojs/src/metadata.js";
+import { auditPages, sitemap } from "../packages/ferrojs/src/seo.js";
+import { mergeMetadata, resolveMetadata } from "../packages/ferrojs/src/metadata.js";
 import { checkConflicts, fillPath, matchRoute, parseRoute, sortRoutes } from "../packages/ferrojs/src/routes.js";
 import { copyApp, ferro } from "./helpers.mjs";
 
@@ -56,6 +57,31 @@ test("titles use the nearest template", () => {
   const site = { title: { default: "Site", template: "%s | Site" }, description: "d" };
   assert.deepEqual(mergeMetadata([site]), { title: "Site", description: "d" });
   assert.deepEqual(mergeMetadata([site, { title: "A $& B" }]), { title: "A $& B | Site", description: "d" });
+});
+
+test("sharing previews and addresses are filled in", () => {
+  const meta = resolveMetadata({ title: "T", languages: { fr: "/fr" }, openGraph: { images: ["/a.png"] } }, "https://x.com", "/p");
+  assert.equal(meta.canonical, "https://x.com/p");
+  assert.equal(meta.languages.fr, "https://x.com/fr");
+  assert.deepEqual([meta.openGraph.title, meta.openGraph.url, meta.openGraph.images[0].url], ["T", "https://x.com/p", "https://x.com/a.png"]);
+  assert.equal(resolveMetadata({ robots: "noindex" }, "https://x.com", "/p").canonical, undefined);
+});
+
+test("SEO mistakes are found and good pages are left alone", () => {
+  const page = (path, body, meta) => ({ path, html: `<html lang="en">${body}</html>`, meta: resolveMetadata(meta, "https://x.com", path) });
+  const exists = (p) => p === "/" || p === "/b c";
+  const good = page("/", '<h1>x</h1><a href="/?a=1#b">x</a><a href="//other.com">x</a><img alt="" src="/i">', { title: "A", description: "B" });
+  assert.deepEqual(auditPages([good], exists), []);
+  const bad = page("/bad", '<h1>1</h1><h1>2</h1><a class="x" href="/gone">x</a><img src="/i.png">', { title: "A" });
+  assert.deepEqual(auditPages([good, bad], exists), [
+    "/bad: links to /gone, which does not exist.",
+    "/bad: a picture has no alt text: /i.png",
+    "/bad: has 2 <h1> headings; use exactly one.",
+    "/bad: has no description. Add it to metadata.",
+    '/, /bad have the same title: "A"',
+  ]);
+  assert.match(sitemap([{ url: "https://x.com/?a&b", modified: "2026-01-02" }]), /<loc>https:\/\/x\.com\/\?a&#38;b<\/loc><lastmod>2026-01-02T/);
+  assert.throws(() => sitemap([{ url: "u", modified: "soon" }]), /not a date/);
 });
 
 test("cookies", () => {

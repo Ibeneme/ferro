@@ -20,6 +20,15 @@ export async function load({ params }: LoadArgs<"/blog/[slug]">) {
 export const metadata = ({ data }: MetadataArgs<typeof load>) => ({
   title: data.post.title,
   description: data.post.summary,
+  modified: data.post.date,
+  openGraph: { type: "article", publishedTime: data.post.date },
+  // Tells search engines that this is an article.
+  jsonLd: {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    headline: data.post.title,
+    datePublished: data.post.date,
+  },
 });
 
 export default function PostPage({ data }: PageProps<typeof load>) {

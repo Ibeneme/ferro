@@ -4,7 +4,7 @@ All of these work together. Use what you like.
 
 ## Tailwind CSS
 
-It is ready in the starter app. Write classes and save:
+It is set up in every new app. There is nothing to install or configure. Write classes and save:
 
 ```tsx
 // app/styled/page.tsx
@@ -44,7 +44,7 @@ Import a CSS file where you need it:
 import "./about.css";
 ```
 
-Styles for the whole site belong in `app/global.css`, which the layout imports. A page loads only the CSS that its own files import.
+Styles for the whole site belong in `app/global.css`, which the layout imports. A page loads only the CSS that its own files import. Stylesheets up to 20 KB are put inside the HTML, so the browser shows the page without waiting for another download.
 
 ## CSS Modules
 

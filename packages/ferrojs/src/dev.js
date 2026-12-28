@@ -72,7 +72,7 @@ export async function startDev(rootDir, { port, host } = {}) {
 
   async function respond(req) {
     const app = (await server.ssrLoadModule(ROUTES_ID)).default;
-    const handler = createHandler(app, assets, { dev: true, devHead, navigation: { ...config.navigation, prefetch: false } });
+    const handler = createHandler(app, assets, { dev: true, devHead, site: config.site, navigation: { ...config.navigation, prefetch: false } });
     const origin = `http://${req.headers.host ?? "localhost"}`;
     const requestUrl = new URL(req.originalUrl.replace(/^\/{2,}/, "/"), origin);
     const { pathname, search } = requestUrl;
@@ -90,9 +90,9 @@ export async function startDev(rootDir, { port, host } = {}) {
     if (!match) return handler.renderUnmatched(requestUrl.href, "dev");
 
     const { route, params } = match;
-    const module = await (route.page ?? route.handler)();
+    const module = await route.page();
     const layouts = await Promise.all(route.layouts.map((l) => l()));
-    const { mode, cache } = routeSettings(route, route.kind === "page" ? { page: module, layouts } : { handler: module, layouts });
+    const { mode, cache } = routeSettings(route, { page: module, layouts });
     const read = req.method === "GET" || req.method === "HEAD";
     const cached = read && mode !== "dynamic" && route.middleware.length === 0;
     if (cached) {
@@ -113,7 +113,7 @@ export async function startDev(rootDir, { port, host } = {}) {
     const result = await handler.handle({ routeId: route.id, params, request: new Request(requestUrl, init), cached });
 
     for (const file of [route.file, ...route.layoutFiles]) {
-      for (const item of route.kind === "page" ? inspect(file).unmarked : []) {
+      for (const item of inspect(file).unmarked) {
         const message = unmarkedMessage(root, item);
         if (!warned.has(message)) server.config.logger.warn(`\n  ${message}\n`);
         warned.add(message);

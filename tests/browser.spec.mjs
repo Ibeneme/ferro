@@ -123,7 +123,7 @@ for (const mode of ["production", "development"]) {
   });
 }
 
-test("the starter app: every page, the form without JavaScript, and phone width", async ({ browser }) => {
+test("the starter app: every page without JavaScript at phone width", async ({ browser }) => {
   const dir = await copyApp("starter", "packages/create-ferrojs/template");
   const { code, output } = await ferro(dir, "build");
   expect(code, output).toBe(0);
@@ -132,16 +132,12 @@ test("the starter app: every page, the form without JavaScript, and phone width"
     const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 360, height: 700 } });
     const page = await context.newPage();
     await page.goto(app.base);
-    for (const name of ["About", "Blog", "Contact"]) {
+    for (const name of ["About", "Blog"]) {
       await page.getByRole("navigation").getByRole("link", { name }).click();
       await expect(page.locator("h1")).toHaveText(name);
       const wide = await page.locator("html").evaluate((e) => e.scrollWidth > e.clientWidth);
       expect(wide, `${name} must fit a phone`).toBe(false);
     }
-    await page.getByLabel("Email").fill("ada@example.com");
-    await page.getByLabel("Message").fill("Hello");
-    await page.getByRole("button", { name: "Send message" }).click();
-    await expect(page).toHaveURL(`${app.base}/contact/thanks`);
     await context.close();
   } finally {
     await app.stop();

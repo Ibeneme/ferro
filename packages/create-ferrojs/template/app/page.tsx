@@ -1,7 +1,9 @@
 // The home page: http://localhost:3000/
-import { Link } from "ferrojs";
+import { Link, type Metadata } from "ferrojs";
 import { Counter } from "@/components/Counter";
 import { Card } from "@/components/ui/Card";
+
+export const metadata: Metadata = { description: "The home page of my app." };
 
 export default function HomePage() {
   return (

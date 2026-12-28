@@ -8,6 +8,8 @@ import { ferro, root } from "./helpers.mjs";
 const page = "export default () => <p>x</p>;";
 const cases = [
   ["no pages", {}, /There are no pages yet/],
+  ["API route", { "app/page.tsx": page, "app/api/x/route.ts": "export const GET = () => new Response();" }, /no API routes since version 0\.2/],
+  ["site with a path", { "app/page.tsx": page, "ferrojs.config.ts": 'export default { site: "example.com/x" };' }, /"site" must be your address without a path/],
   ["same URL twice", { "app/(a)/x/page.tsx": page, "app/(b)/x/page.tsx": page }, /match the same URLs/],
   ["missing paths()", { "app/[id]/page.tsx": `export const render = "static"; ${page}` }, /must list its pages/],
   ["unknown render mode", { "app/page.tsx": `export const render = "sttic"; ${page}` }, /render must be "static"/],

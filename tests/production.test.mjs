@@ -34,7 +34,6 @@ test("the build reports modes and warns about uncached routes", () => {
   assert.match(buildOutput, /\/posts\/\[slug\]\s+static, 2 pages/);
   assert.match(buildOutput, /\/isr\/\[id\]\s+incremental/);
   assert.match(buildOutput, /\/guard\/live\s+dynamic, middleware/);
-  assert.match(buildOutput, /\/api\/cached\s+api, cached/);
   assert.match(buildOutput, /\/styled\s+static\s+0\.0 KB/);
   assert.doesNotMatch(buildOutput, /_private/);
 });
@@ -50,7 +49,7 @@ test("static pages: HTML, caching headers, compression and HEAD", async () => {
   assert.equal((await app.get("/", { method: "POST" })).status, 405);
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
   assert.ok(res.headers.get("x-request-id"));
-  const css = /href="([^"]+\.css)"/.exec(await app.text("/islands"))[1];
+  const css = /<style[^>]*data-href="([^" ]+\.css)/.exec(await app.text("/islands"))[1];
   const asset = await app.get(css);
   assert.match(asset.headers.get("cache-control"), /immutable/);
   assert.match(asset.headers.get("content-type"), /text\/css/);
@@ -63,9 +62,11 @@ test("pages without interactive parts load no JavaScript", async () => {
 });
 
 test("styles: global CSS, page CSS, CSS Modules, and CSS inside islands", async () => {
+  // Small stylesheets are part of the page, so nothing blocks the first view.
   const cssFor = async (url) => {
-    const links = [...(await page(url)).matchAll(/href="([^"]+\.css)"/g)].map((m) => m[1]);
-    return (await Promise.all(links.map((l) => app.text(l)))).join("");
+    const html = await page(url);
+    assert.doesNotMatch(html, /rel="stylesheet"/);
+    return [...html.matchAll(/<style[^>]*>(.*?)<\/style>/gs)].map((m) => m[1]).join("");
   };
   const styled = await cssFor("/styled");
   assert.match(styled, /margin:7px/);
@@ -170,8 +171,28 @@ test("metadata is in the head and safe", async () => {
   assert.match(head, /<title>Meta &amp; more \| Fixture<\/title>/);
   assert.match(head, /rel="canonical" href="https:\/\/example.com\/meta"/);
   assert.match(head, /property="og:image" content="https:\/\/example.com\/a.png"/);
+  assert.match(head, /property="og:title" content="Meta &amp; more \| Fixture"/);
+  assert.match(head, /name="twitter:card" content="summary_large_image"/);
   assert.match(head, /name="description" content="Root"/);
   assert.doesNotMatch(html, /<script>alert/);
+});
+
+test("search engines: canonical links, sitemap and robots.txt", async () => {
+  const canonical = async (url) => /rel="canonical" href="([^"]+)"/.exec(await app.text(url))?.[1];
+  assert.equal(await canonical("/styled"), "https://fixture.test/styled");
+  assert.equal(await canonical("/dynamic?q=1"), "https://fixture.test/dynamic", "tracking parameters are left out");
+  assert.equal(await canonical("/isr/a?page=2&utm=1"), "https://fixture.test/isr/a?page=2");
+  assert.equal(await canonical("/missing"), undefined);
+  assert.match(await app.text("/missing"), /name="robots" content="noindex"/);
+  const map = await app.get("/sitemap.xml");
+  assert.match(map.headers.get("content-type"), /xml/);
+  const urls = [...(await map.text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1].replace("https://fixture.test", ""));
+  for (const url of ["/", "/styled", "/posts/one", "/posts/two%20words", "/dynamic"]) assert.ok(urls.includes(url), url);
+  // Not listed: protected pages, a page whose canonical address is elsewhere, and unlisted parameters.
+  for (const url of urls) assert.doesNotMatch(url, /guard|meta|\[|api/);
+  assert.match(await app.text("/robots.txt"), /Sitemap: https:\/\/fixture\.test\/sitemap\.xml/);
+  assert.match(buildOutput, /SEO: \/styled: has 0 <h1> headings/);
+  assert.match(buildOutput, /SEO: \/isr\/\[id\] is not in the sitemap/);
 });
 
 test("incremental pages: miss, hit, stale and refresh", async () => {
@@ -233,15 +254,13 @@ test("middleware protects static and dynamic pages", async () => {
   }
 });
 
-test("API routes: bodies, methods, cookies, caching and environment", async () => {
+test("middleware can answer any request: bodies, methods, cookies and environment", async () => {
   const echo = await app.get("/api/echo", { method: "POST", body: "héllo", headers: { "content-type": "text/x-test" } });
   assert.deepEqual([await echo.text(), echo.headers.get("x-type")], ["héllo", "text/x-test"]);
   assert.equal(await app.text("/api/echo"), "höla ✓");
   const wrong = await app.get("/api/echo", { method: "PUT" });
-  assert.deepEqual([wrong.status, wrong.headers.get("allow")], [405, "GET, HEAD, POST, OPTIONS"]);
-  assert.equal((await app.get("/api/echo", { method: "OPTIONS" })).status, 204);
+  assert.deepEqual([wrong.status, wrong.headers.get("allow")], [405, "GET, HEAD"]);
   assert.deepEqual((await app.get("/api/cookies")).headers.getSetCookie(), ["a=1", "b=2; Path=/"]);
-  assert.equal(await app.text("/api/cached"), await app.text("/api/cached"));
   assert.deepEqual(await (await app.get("/api/env")).json(), { name: "visible", node: "production" });
 });
 

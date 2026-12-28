@@ -1,18 +1,19 @@
 # What is missing
 
-FerroJS 0.1 is young. It has many automatic tests but has not run real production sites yet. Options may change between 0.x versions.
+FerroJS 0.2 is young. It has many automatic tests but has not run real production sites yet. Options may change between 0.x versions.
 
 ## Not available
 
 | Feature | What to do now |
 |---|---|
 | Client-side router | Each link loads a full page |
-| React Server Components, Server Actions | `load`, API routes and forms |
+| API routes, Server Actions | Call your API, Firebase or Supabase [directly](data.md) |
+| React Server Components | `load` |
 | Image resizing and conversion | Compress files yourself, or use an image service |
-| Cache for data (only pages and API GET responses are cached) | Cache inside your own code |
+| Cache for data (only pages are cached) | Cache inside your own code |
 | Cache shared between servers | Short cache times |
 | Cache that survives a restart | Pages are made again on the first visit |
-| WebSockets | Server-sent events work; or run a separate WebSocket server |
+| Its own WebSocket server | Live updates from Supabase or Firebase, or a separate server |
 | HTTP/2 and HTTPS | Put a proxy in front |
 | Edge and serverless platforms | A normal server or container |
 | Nonces for a strict Content-Security-Policy | FerroJS uses small inline scripts, so a strict policy blocks them |
@@ -36,9 +37,10 @@ FerroJS 0.1 is young. It has many automatic tests but has not run real productio
 | `generateStaticParams` | `paths` |
 | `generateMetadata` | `metadata` as a function |
 | `cookies()`, `headers()` | `getCookies(request)`, `request.headers` |
-| Server Actions | A form and an API route |
+| Server Actions, `route.ts` | Your API, Firebase or Supabase, called directly |
+| `sitemap.ts`, `robots.ts` | Made for you when `site` is set |
 | One `middleware.ts` | One in any folder |
 | `useRouter().push()` | `location.assign()` |
 | `NEXT_PUBLIC_` | `FERRO_PUBLIC_`, read with `import.meta.env` |
 
-`page.tsx`, `layout.tsx`, `route.ts`, `loading.tsx`, `error.tsx`, `not-found.tsx`, `[slug]`, `(group)` and `"use client"` work much the same. Unlike in Next.js, `"use client"` components are separate React roots.
+`page.tsx`, `layout.tsx`, `loading.tsx`, `error.tsx`, `not-found.tsx`, `[slug]`, `(group)` and `"use client"` work much the same. Unlike in Next.js, `"use client"` components are separate React roots.

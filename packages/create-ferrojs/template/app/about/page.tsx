@@ -1,7 +1,7 @@
 // http://localhost:3000/about
 import type { Metadata } from "ferrojs";
 
-export const metadata: Metadata = { title: "About" };
+export const metadata: Metadata = { title: "About", description: "What this site is about." };
 
 export default function AboutPage() {
   return (

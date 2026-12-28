@@ -4,7 +4,6 @@ const pages = [
   { href: "/", name: "Home" },
   { href: "/about", name: "About" },
   { href: "/blog", name: "Blog" },
-  { href: "/contact", name: "Contact" },
 ];
 
 export function Header() {

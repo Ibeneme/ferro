@@ -25,6 +25,7 @@ const manifest = JSON.parse(readFileSync(path.join(dist, "manifest.json"), "utf8
 const app = (await import(pathToFileURL(path.join(dist, "server/entry.js")).href)).default;
 const handler = createHandler(app, builtAssets(dist), {
   navigation: manifest.navigation,
+  site: manifest.site,
   async prerendered(pathname) {
     const page = manifest.pages[decodeURIComponent(pathname)];
     return page && readFile(path.join(dist, page.file));

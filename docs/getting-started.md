@@ -13,10 +13,12 @@ FerroJS lets you build websites with React. You write normal React in TypeScript
 Open a terminal and run:
 
 ```bash
-npx https://github.com/Ibeneme/ferro/releases/download/v0.1.0/create-ferrojs-0.1.0.tgz my-app
+npx https://github.com/Ibeneme/ferro/releases/download/v0.2.0/create-ferrojs-0.2.0.tgz my-app
 ```
 
-npm asks for permission to run the package. Press Enter. This makes a folder called `my-app`.
+Add `--supabase` or `--firebase` at the end to start with one of them set up.
+
+npm asks for permission to run the package. Press Enter. This makes a folder called `my-app`. Tailwind CSS is already set up in it.
 
 > The packages are not on the npm registry yet, which is why the command has a long address.
 

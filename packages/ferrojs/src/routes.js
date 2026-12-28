@@ -153,10 +153,10 @@ export function scanRoutes(appDir) {
     const page = norm(findFile(dir, "page"));
     const handler = norm(findFile(dir, "route"));
     const id = "/" + urlParts.join("/");
-    if (page && handler) throw new Error(`${id} has both a page and a route file. Keep one of them:\n  ${page}\n  ${handler}`);
-    if (page || handler) {
-      routes.push({ id, segments: parseRoute(id), kind: page ? "page" : "api", file: page ?? handler, ...own });
+    if (handler) {
+      throw new Error(`${handler}\nFerroJS has no API routes since version 0.2. Call your API, Firebase or Supabase directly:\nhttps://github.com/Ibeneme/ferro/blob/main/docs/data.md`);
     }
+    if (page) routes.push({ id, segments: parseRoute(id), file: page, ...own });
     for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       // Folders starting with "_" are private and never become URLs.
       if (!entry.isDirectory() || /^[_.]/.test(entry.name)) continue;

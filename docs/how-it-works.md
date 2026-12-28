@@ -41,7 +41,7 @@ The format is in [ipc.rs](../crates/ferro-server/src/ipc.rs) and [worker.js](../
 
 1. Vite builds your server code and notes which files have `"use client"` and which CSS each page uses.
 2. Vite builds one browser file for each interactive component, plus shared files.
-3. Static pages are rendered to HTML.
+3. Static pages are rendered to HTML and checked for SEO mistakes. The sitemap is written.
 4. Text files are compressed with Brotli and gzip.
 5. `.ferro/build/manifest.json` is written. It lists every route, file and setting. The Rust server reads only this.
 
@@ -75,6 +75,6 @@ Browser tests: run `npx playwright install chromium` once, then `npm run test:br
 |---|---|
 | `crates/ferro-server` | The Rust server |
 | `packages/ferrojs` | The npm package: rendering, build, dev server, commands |
-| `packages/create-ferrojs` | The create command and starter app |
+| `packages/create-ferrojs` | The create command, starter app, and Firebase and Supabase files |
 | `tests` | All tests and the app they use |
 | `benchmarks` | Speed measurements |

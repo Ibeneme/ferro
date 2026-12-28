@@ -32,7 +32,8 @@ jobs:
         run: node --test tests/dev.test.mjs
       - if: ${{ !cancelled() }}
         run: node scripts/pack.mjs --local
-      - run: node tests/smoke.mjs release/create-ferrojs-0.1.0.tgz release/ferrojs-0.1.0.tgz
+      - run: node tests/smoke.mjs release/create-ferrojs-*.tgz release/ferrojs-*.tgz
+        shell: bash
 
   browser:
     runs-on: ubuntu-latest

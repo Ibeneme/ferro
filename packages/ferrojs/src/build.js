@@ -11,14 +11,19 @@ import { build, mergeConfig } from "vite";
 import { builtAssets } from "./assets.js";
 import { loadConfig, parseSize, serverConfig } from "./config.js";
 import { staticPaths } from "./dev.js";
+import { isHidden } from "./metadata.js";
+import { auditPages, robots, sitemap } from "./seo.js";
 import { ferro, relative, ROUTES_ID, STYLES_ID, unmarkedMessage } from "./plugin.js";
 import { createHandler, readBody } from "./render.js";
+import { matchRoute, splitPath } from "./routes.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const brotli = promisify(zlib.brotliCompress);
 const gzip = promisify(zlib.gzip);
 const MANIFEST_VERSION = 1;
 const ASSETS = "_ferro/assets";
+/** Stylesheets up to this many bytes go into the HTML instead of a separate file. */
+const INLINE_CSS = 20 * 1024;
 
 const TYPES = {
   html: "text/html; charset=utf-8", css: "text/css; charset=utf-8", js: "text/javascript; charset=utf-8",
@@ -131,12 +136,17 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
     ),
     css: Object.fromEntries(styled.map((file) => [file, [...new Set(cssOf(byModule.get(`\0${STYLES_ID}${file}`)))].map((n) => `/${n}`)])),
   };
+  assets.inline = {};
+  for (const href of new Set(Object.values(assets.css).flat())) {
+    const css = await readFile(path.join(dist, "client", href), "utf8");
+    if (css.length <= INLINE_CSS) assets.inline[href] = css.trim();
+  }
   await writeFile(path.join(dist, "server/assets.json"), JSON.stringify(assets));
   await writeFile(path.join(dist, "server/package.json"), '{"type":"module"}');
 
   // 3. Load the app once to read its settings and render static pages.
   const app = (await import(pathToFileURL(path.join(dist, "server/entry.js")).href)).default;
-  const handler = createHandler(app, builtAssets(dist), { navigation: config.navigation });
+  const handler = createHandler(app, builtAssets(dist), { navigation: config.navigation, site: config.site });
   const routes = await handler.preload();
 
   for (const { route, mode } of routes) {
@@ -162,10 +172,12 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
 
   await mkdir(path.join(dist, "pages"));
   let pageNumber = 0;
+  const finished = [];
   const savePage = async (result) => {
     const file = path.join(dist, "pages", `${pageNumber++}.html`);
     const content = await readBody(result);
     await writeFile(file, content);
+    if (result.status === 200) finished.push({ html: content.toString(), meta: result.meta });
     return describe(file, content, TYPES.html);
   };
   const jobs = [];
@@ -197,6 +209,7 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
       throw new Error(`Could not prerender ${decoded} (${route.file}): ${why}`);
     }
     pages[decoded] = await savePage(result);
+    Object.assign(finished.find((f) => f.meta === result.meta), { path: pathname, middleware: route.middleware.length > 0 });
   });
   const notFound = await savePage(await handler.renderUnmatched("http://localhost/404"));
 
@@ -216,16 +229,49 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
     if (files[route.id]) throw new Error(`public${route.id} and ${route.file} have the same URL. Rename one of them.`);
   }
 
+  // Files for search engines, unless the app brings its own in public/.
+  finished.sort((a, b) => (a.path < b.path ? -1 : 1));
+  if (config.site) {
+    const { site } = config;
+    const listed = finished
+      .filter(({ path: p, meta, middleware }) => !middleware && !isHidden(meta) && meta.canonical === site + p)
+      .map(({ path: p, meta }) => ({ url: site + p, modified: meta.modified }));
+    for (const { route, modules, mode } of routes) {
+      if (mode === "static" || route.middleware.length) continue;
+      const fixed = [...modules.layouts, modules.page].map((m) => (typeof m.metadata === "object" ? m.metadata : null));
+      if (isHidden(Object.assign({}, ...fixed))) continue;
+      const hasParams = route.segments.some((s) => s.kind !== "static");
+      if (hasParams && !modules.page.paths) log(`  SEO: ${route.id} is not in the sitemap. Export paths() to list its pages.`);
+      else for (const p of hasParams ? await staticPaths(route, modules.page) : [route.id]) listed.push({ url: site + p });
+    }
+    for (const [name, content] of [["sitemap.xml", sitemap(listed)], ["robots.txt", robots(site)]]) {
+      if (files[`/${name}`]) continue;
+      const file = path.join(dist, name);
+      await writeFile(file, content);
+      files[`/${name}`] = await describe(file, Buffer.from(content), typeOf(name));
+    }
+  } else {
+    log("  SEO: set `site` in ferrojs.config to get a sitemap, robots.txt and canonical links.");
+  }
+  const redirects = server.redirects;
+  const exists = (p) => {
+    const parts = splitPath(p);
+    if (!parts) return false;
+    const decoded = `/${parts.join("/")}`;
+    if (files[decoded] || pages[decoded] || matchRoute(redirects, p)) return true;
+    const found = matchRoute(scan.routes, p);
+    return !!found && routes.find((r) => r.route.id === found.route.id).mode !== "static";
+  };
+  const problems = auditPages(finished, exists);
+  for (const problem of problems.slice(0, 20)) log(`  SEO: ${problem}`);
+  if (problems.length > 20) log(`  SEO: and ${problems.length - 20} more.`);
+
   // 5. Report browser JavaScript per page and enforce budgets.
   const gzipSize = async (name) => (await gzip(await readFile(path.join(dist, "client", name)))).length;
   const sizes = new Map(await Promise.all([...chunks.keys()].filter((n) => existsSync(path.join(dist, "client", n))).map(async (n) => [n, await gzipSize(n)])));
   const rows = [];
   const overBudget = [];
   for (const { route, modules, mode } of routes) {
-    if (route.kind === "api") {
-      rows.push([route.id, mode === "dynamic" ? "api" : "api, cached", ""]);
-      continue;
-    }
     const own = [route.file, ...route.layoutFiles, scan.routes.find((r) => r.id === route.id).loading].filter(Boolean);
     const islands = new Set(own.flatMap((f) => graph[relative(root, path.isAbsolute(f) ? f : path.join(root, f))]?.islands ?? []));
     const names = new Set(islands.size ? closure(runtime) : []);
@@ -247,6 +293,7 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
   const manifest = {
     version: MANIFEST_VERSION,
     navigation: config.navigation ?? {},
+    site: config.site,
     config: server,
     routes: routes.map(({ route, mode, cache }) => ({ id: route.id, segments: route.segments, mode, middleware: route.middleware.length > 0, cache })),
     notFound,

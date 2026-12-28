@@ -2,7 +2,7 @@
 import { Link, type Metadata, type PageProps } from "ferrojs";
 import { getPosts } from "@/lib/posts";
 
-export const metadata: Metadata = { title: "Blog" };
+export const metadata: Metadata = { title: "Blog", description: "All posts, newest first." };
 // Make this page once, during the build.
 export const render = "static";
 
