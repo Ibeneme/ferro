@@ -1,21 +1,23 @@
 # Benchmarks
 
-**In this test, FerroJS 0.2 answered about 50 times as many requests for finished pages as Next.js, and about 9 times as many for pages made for each visitor.** This says how much one server can handle. It does not mean that a page opens 50 times faster for one visitor.
+**In this test, FerroJS 0.3 answered more than 50 times as many requests for finished pages as Next.js, and about 7 times as many for pages made for each visitor.** This says how much one server can handle. It does not mean that a page opens 50 times faster for one visitor.
 
-Measured on 28 December 2026 with Next.js 16.5.3, React 19.3.1 and Node.js 24.24.0, on a GitHub Actions machine with 4 CPUs (AMD EPYC 9V74). One Node.js process each:
+Measured on 28 December 2026 with Next.js 16.5.3, React 19.3.1 and Node.js 24.24.0, on a GitHub Actions machine with 4 CPUs (Intel Xeon Platinum 8573C). One Node.js process each:
 
 | | FerroJS | Next.js |
 |---|---:|---:|
-| Static page, requests per second | 131,754 | 2,584 |
-| Kept (cached) page, requests per second | 121,000 | 2,558 |
-| Page made for each visitor, requests per second | 3,128 | 333 |
-| Page made for each visitor, median time under full load | 19 ms | 180 ms |
-| Start until the first answer | 237 ms | 362 ms |
-| Memory at rest | 95 MB | **74 MB** |
-| Memory after load | 268 MB | 488 MB |
+| Static page, requests per second | 131,154 | 2,220 |
+| Kept (cached) page, requests per second | 121,076 | 2,151 |
+| Page made for each visitor, requests per second | 1,956 | 277 |
+| Page made for each visitor, median time under full load | 31 ms | 213 ms |
+| Start until the first answer | 268 ms | 418 ms |
+| Memory at rest | 46 MB | 75 MB |
+| Memory after load | 120 MB | 493 MB |
 | JavaScript for a page with one button (gzip) | 67 KB | 134 KB |
 
-[All numbers](frameworks/results/v0.2.0.md), including two processes, gzip and the slowest 1%, and the [raw data](frameworks/results/v0.2.0.json).
+[All numbers](frameworks/results/v0.3.0.md), including two processes, gzip and the slowest 1%, and the [raw data](frameworks/results/v0.3.0.json).
+
+[Version 0.2](frameworks/results/v0.2.0.md) was measured on an AMD machine, where the last kind of page was about 9 times ahead. GitHub picks the machine, so do not compare the two versions with each other. A few changes were made to 0.3 after this measurement, none of them to speed.
 
 ## Why there is a difference
 
@@ -33,7 +35,6 @@ Measured on 28 December 2026 with Next.js 16.5.3, React 19.3.1 and Node.js 24.24
 
 ## Where FerroJS does not win
 
-- With one process, Next.js used less memory at rest.
 - A second FerroJS worker added almost nothing here. The two CPUs were already busy with one worker and the Rust server.
 - Next.js has many more features and has been proven on large sites. See [what is missing](../docs/limitations.md).
 

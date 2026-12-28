@@ -355,6 +355,7 @@ impl Pool {
 
     /// Finds the least busy worker and counts the request, in one step: otherwise everyone who
     /// arrives at the same moment gets the same worker.
+    #[expect(clippy::readonly_write_lock, reason = "the lock makes choosing and counting one step")]
     async fn pick(&self, socket: bool) -> Arc<Connection> {
         loop {
             let best = {

@@ -62,7 +62,7 @@ Start with [Getting started](docs/getting-started.md), or see [all pages](docs/R
 
 ## Is it faster than Next.js?
 
-In our test, one server handled about 50 times as many requests for finished pages, and about 9 times as many for pages made for each visitor. That is about server capacity, not about how fast a page opens for one visitor. Read the [benchmarks](benchmarks/README.md) for all numbers, how they were measured, and where FerroJS does not win.
+In our test, one server handled more than 50 times as many requests for finished pages as Next.js, and about 7 times as many for pages made for each visitor. That is about server capacity, not about how fast a page opens for one visitor. Read the [benchmarks](benchmarks/README.md) for all numbers, how they were measured, and where FerroJS does not win.
 
 ## The name
 
