@@ -4,7 +4,7 @@ import { renderToPipeableStream, renderToStaticMarkup } from "react-dom/server";
 import { PassThrough, Readable } from "node:stream";
 import { ACTIONS, runAction } from "./action.js";
 import { NotFoundError, RedirectError } from "./index.js";
-import { RenderContext } from "./context.js";
+import { InsideLayout, RenderContext } from "./context.js";
 import { mergeMetadata, metadataElements, resolveMetadata } from "./metadata.js";
 
 const HTML = ["content-type", "text/html; charset=utf-8"];
@@ -98,6 +98,8 @@ export function createHandler(app, assets, options = {}) {
     const route = routes.get(routeId);
     const modules = await load(route);
     const { mode } = routeSettings(route, modules);
+    // The script in navigate.js reads the whole page at once.
+    const whole = request.headers.has("x-ferro-navigate");
     const run = async (req) => {
       if (req.method !== "GET" && req.method !== "HEAD") {
         return { status: 405, headers: [["allow", "GET, HEAD"]], body: "Method not allowed" };
@@ -108,7 +110,7 @@ export function createHandler(app, assets, options = {}) {
         return html ? { status: 200, headers: [HTML], body: html } : renderNotFound(route, modules, params, req, requestId);
       }
       const input = cached || mode === "static" ? sharedRequest(req.url, route.id, mode, req.signal) : req;
-      return renderPage(route, modules, params, input, requestId, cached || mode !== "dynamic");
+      return renderPage(route, modules, params, input, requestId, cached || whole || mode !== "dynamic");
     };
     if (modules.middleware.length === 0 || cached) return run(request);
 
@@ -198,7 +200,8 @@ export function createHandler(app, assets, options = {}) {
   function renderDocument({ route, modules, content, metadata, files, params, request, requestId, complete, status, layoutData }) {
     const page = {
       assets,
-      islands: 0,
+      islands: {},
+      started: {},
       preloaded: new Set(),
       pathname: new URL(request.url).pathname,
     };
@@ -208,7 +211,17 @@ export function createHandler(app, assets, options = {}) {
     const address = url.pathname + (modules.page?.render === "incremental" ? url.search : "");
     const meta = resolveMetadata(mergeMetadata(metadata), options.site, status === 200 ? address : null);
     const extras = [];
-    if (options.navigation?.prefetch !== false) {
+    const client = options.navigation?.client;
+    if (client) {
+      extras.push(
+        h("script", {
+          key: "navigate", type: "module", async: true, src: assets.navigate,
+          // A page with another value needs a full load.
+          "data-ferro-navigate": `${modules.layouts.length ? route.layoutFiles[0] : ""}|${assets.version ?? ""}`,
+          "data-fade": options.navigation.viewTransitions ? "" : undefined,
+        }),
+      );
+    } else if (options.navigation?.prefetch !== false) {
       // Browsers that support this load a link when the visitor is about to click it. It is data, not a script.
       const rules = { prefetch: [{ where: { selector_matches: "a[data-prefetch]" }, eagerness: "moderate" }] };
       extras.push(h("script", { key: "rules", type: "speculationrules", dangerouslySetInnerHTML: { __html: JSON.stringify(rules) } }));
@@ -217,11 +230,11 @@ export function createHandler(app, assets, options = {}) {
       const css = "@media (prefers-reduced-motion: no-preference){@view-transition{navigation:auto}}";
       extras.push(h("style", { key: "transitions", dangerouslySetInnerHTML: { __html: css } }));
     }
-    let tree = h(
-      Fragment,
-      null,
-      options.devHead && h("script", { type: "module", dangerouslySetInnerHTML: { __html: options.devHead } }),
-      metadataElements(meta),
+    // React moves these into <head>. Outside the layouts, because it cannot reach into a "use client" component.
+    const isInline = (element) => element.type === "script";
+    const about = metadataElements(meta);
+    const head = [
+      about.filter((e) => !isInline(e)),
       styles.map((href) => {
         // A small stylesheet inside the page saves a request before anything can be shown.
         const css = assets.inline?.[href];
@@ -229,13 +242,23 @@ export function createHandler(app, assets, options = {}) {
           ? h("style", { key: href, href, precedence: "default" }, css)
           : h("link", { key: href, rel: "stylesheet", href, precedence: "default" });
       }),
+    ];
+    let tree = h(
+      Fragment,
+      null,
+      options.devHead && h("script", { type: "module", dangerouslySetInnerHTML: { __html: options.devHead } }),
+      about.filter(isInline),
       content,
       extras,
     );
     if (modules.layouts.length === 0) tree = h(DefaultLayout, null, tree);
+    if (client) tree = h(InsideLayout, { value: null }, tree);
     for (let i = modules.layouts.length - 1; i >= 0; i--) {
       tree = h(modules.layouts[i].default, { data: layoutData[i], params }, tree);
+      if (client) tree = h(InsideLayout, { value: { file: route.layoutFiles[i], depth: i } }, tree);
     }
+
+    tree = h(Fragment, null, head, tree);
 
     return new Promise((resolve, reject) => {
       let shellSent = false;
@@ -245,6 +268,8 @@ export function createHandler(app, assets, options = {}) {
         resolve({ status, meta, headers: [HTML], body: { pipe: stream.pipe, tail: () => (lateErrors ? lateErrorHtml(modules, params, requestId) : "") } });
       };
       const stream = renderToPipeableStream(h(RenderContext, { value: page }, tree), {
+        // A finished page needs no scripts to put its late parts in place.
+        progressiveChunkSize: complete ? Infinity : undefined,
         onShellReady: complete ? undefined : ready,
         // Shared and saved pages must be whole and correct, so wait for everything.
         onAllReady: complete ? ready : undefined,

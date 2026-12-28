@@ -64,6 +64,7 @@ export async function startDev(rootDir, { port, host } = {}) {
   const url = (file) => (file.startsWith(`${root}/`) ? file.slice(root.length) : `/@fs/${file.replace(/^\//, "")}`);
   const assets = {
     runtime: url(path.join(here, "client.js").replaceAll("\\", "/")),
+    navigate: url(path.join(here, "navigate.js").replaceAll("\\", "/")),
     island: (id) => ({ src: url(path.posix.join(root, id)), imports: [] }),
     css: (file) => inspect(file).css.map((id) => url(cleanId(id))),
   };

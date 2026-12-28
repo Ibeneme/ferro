@@ -33,7 +33,7 @@ const SCHEMA = {
     rateLimit: { windowMs: is.positive, max: is.positive },
   },
   browser: [(v) => v === "react" || v === "preact", '"react" or "preact"'],
-  navigation: { prefetch: is.boolean, viewTransitions: is.boolean },
+  navigation: { client: is.boolean, prefetch: is.boolean, viewTransitions: is.boolean },
   performance: { maxClientJS: is.size },
   compression: is.boolean,
   redirects: is.list,

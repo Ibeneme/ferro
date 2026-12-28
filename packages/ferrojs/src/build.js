@@ -103,6 +103,8 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
   const styled = Object.keys(graph).filter((file) => graph[file].css.length > 0);
   const input = {};
   if (islandFiles.length) input.ferro = path.join(here, "client.js");
+  const navigateFile = path.join(here, "navigate.js");
+  if (config.navigation?.client) input.navigate = navigateFile;
   islandFiles.forEach((file, i) => (input[`${path.basename(file).replace(/\.\w+$/, "")}-${i}`] = file));
   styled.forEach((file, i) => (input[`styles-${i}`] = STYLES_ID + file));
   const chunks = new Map();
@@ -139,7 +141,9 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
   };
   const cssOf = (chunk) => [...closure(chunk)].flatMap((name) => [...(chunks.get(name).viteMetadata?.importedCss ?? [])]);
   const runtime = islandFiles.length ? chunkFor(path.join(here, "client.js").replaceAll("\\", "/")) : null;
+  const navigate = config.navigation?.client ? chunkFor(navigateFile.replaceAll("\\", "/")) : null;
   const assets = {
+    navigate: navigate && `/${navigate.fileName}`,
     runtime: runtime && `/${runtime.fileName}`,
     islands: Object.fromEntries(
       islandFiles.map((file) => {
@@ -154,6 +158,7 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
     const css = await readFile(path.join(dist, "client", href), "utf8");
     if (css.length <= INLINE_CSS) assets.inline[href] = css.trim();
   }
+  assets.version = createHash("sha256").update(JSON.stringify(assets)).digest("hex").slice(0, 8);
   await writeFile(path.join(dist, "server/assets.json"), JSON.stringify(assets));
   await writeFile(path.join(dist, "server/package.json"), '{"type":"module"}');
 
@@ -287,7 +292,7 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
   for (const { route, modules, mode } of routes) {
     const own = [route.file, ...route.layoutFiles, scan.routes.find((r) => r.id === route.id).loading].filter(Boolean);
     const islands = new Set(own.flatMap((f) => graph[relative(root, path.isAbsolute(f) ? f : path.join(root, f))]?.islands ?? []));
-    const names = new Set(islands.size ? closure(runtime) : []);
+    const names = new Set([...(islands.size ? closure(runtime) : []), ...(navigate ? closure(navigate) : [])]);
     for (const file of islands) for (const name of closure(chunkFor(file))) names.add(name);
     const total = [...names].reduce((sum, n) => sum + sizes.get(n), 0);
     const label = mode === "static" && route.pageCount !== undefined ? `static, ${route.pageCount} pages` : mode;

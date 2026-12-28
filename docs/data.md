@@ -242,7 +242,7 @@ export function CartCount() {
 }
 ```
 
-A link opens a new page, which starts the store again. To keep it, use Zustand's [persist](https://zustand.docs.pmnd.rs/integrations/persisting-store-data).
+The store lives as long as the page is not fully loaded again. With [`navigation.client`](pages-and-links.md#keep-things-running-between-pages), which the starter app uses, links keep it. To keep it after a reload too, use Zustand's [persist](https://zustand.docs.pmnd.rs/integrations/persisting-store-data).
 
 **Use stores only in `"use client"` components.** On the server, one store would be shared by all visitors.
 

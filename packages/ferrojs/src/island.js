@@ -1,8 +1,10 @@
 // Server side of "use client". Each such component is rendered as its own React root,
 // so the browser can start it alone and React's useId values match on both sides.
-import { createElement, Fragment, isValidElement, useContext } from "react";
-import { renderToString } from "react-dom/server";
-import { InsideIsland, RenderContext } from "./context.js";
+import { createElement, Fragment, isValidElement, use, useContext, useId } from "react";
+import { renderToPipeableStream, renderToString } from "react-dom/server";
+import { PassThrough } from "node:stream";
+import { text } from "node:stream/consumers";
+import { InsideIsland, InsideLayout, RenderContext } from "./context.js";
 
 const MODES = ["load", "idle", "visible", "media", "only"];
 
@@ -34,6 +36,18 @@ const slot = (html) =>
     dangerouslySetInnerHTML: { __html: html },
   });
 
+/** Renders to finished HTML, with everything that arrives late. */
+const renderWhole = (element, identifierPrefix) =>
+  new Promise((resolve, reject) => {
+    const stream = renderToPipeableStream(element, {
+      identifierPrefix,
+      progressiveChunkSize: Infinity,
+      onAllReady: () => text(stream.pipe(new PassThrough())).then(resolve, reject),
+      onError: reject,
+      onShellError: reject,
+    });
+  });
+
 /** Wraps one export of a "use client" file. Hooks, helpers and constants pass through. */
 export function island(value, id, name) {
   const isComponent = typeof value === "function" || (typeof value === "object" && value?.$$typeof);
@@ -43,6 +57,7 @@ export function island(value, id, name) {
   function Island(allProps) {
     const inside = useContext(InsideIsland);
     const page = useContext(RenderContext);
+    const layout = useContext(InsideLayout);
     // Within another island this is ordinary React: the browser already has the parent.
     if (inside || !page) return createElement(value, allProps);
 
@@ -60,13 +75,21 @@ export function island(value, id, name) {
     }
 
     const asset = page.assets.island(id);
-    const prefix = `f${page.islands++}-`;
+    // React runs this function again after waiting for the children, so remember what was started.
+    const started = (page.started[useId()] ??= {});
+    // Numbered per layout: a kept component must never share its ids with one from the next page.
+    const count = (page.islands[layout?.depth ?? "page"] ??= { n: 0 });
+    const prefix = (started.prefix ??= `f${layout ? `${layout.depth}-` : ""}${count.n++}-`);
     const { children, ...rest } = props;
     // JSX children are rendered here once and handed to the browser as finished HTML.
     let slotHtml = null;
     if (children != null && typeof children !== "string" && typeof children !== "number") {
       if (typeof children === "function") serialize({ children }, label);
-      slotHtml = renderToString(createElement(RenderContext, { value: page }, children), { identifierPrefix: `${prefix}s` });
+      started.children ??= renderWhole(
+        createElement(RenderContext, { value: page }, createElement(InsideLayout, { value: layout }, children)),
+        `${prefix}s`,
+      );
+      slotHtml = use(started.children);
     } else if (children != null) {
       rest.children = children;
     }
@@ -100,6 +123,7 @@ export function island(value, id, name) {
         mode,
         media,
         prefix,
+        layout: layout?.file,
         props: serialize(rest, label),
         // The comment tells the browser that everything before it has arrived.
         dangerouslySetInnerHTML: { __html: `${html}<!--ferro-->` },

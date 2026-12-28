@@ -6,7 +6,6 @@ FerroJS 0.3 is young. It has many automatic tests but has not run real productio
 
 | Feature | What to do now |
 |---|---|
-| Client-side router | Each link loads a full page |
 | API routes | [Server functions](data.md#on-the-server-after-a-click-server-functions), or your API, Firebase or Supabase directly |
 | React Server Components | `load` |
 | Smaller copies of pictures from other websites | Put them in `public`, or use an image service |
@@ -24,7 +23,8 @@ FerroJS 0.3 is young. It has many automatic tests but has not run real productio
 - Middleware runs only for pages, not for files in `public`, server functions or WebSockets.
 - A server function called from a script does not refresh the page by itself. Return the new value, or call `location.reload()`.
 - An error while a page is streaming cannot change the status code, because it was already sent. Visitors see your error page inside the page.
-- `useId` values and state start again on each page.
+- Without [`navigation.client`](pages-and-links.md#keep-things-running-between-pages), all state starts again on each page.
+- Slow data does not stream when a `"use client"` component wraps the page. The visitor gets the whole page once the data is there.
 
 ## Differences from Next.js
 
@@ -42,7 +42,7 @@ FerroJS 0.3 is young. It has many automatic tests but has not run real productio
 | `route.ts` | Server functions, or your API called directly |
 | `sitemap.ts`, `robots.ts` | Made for you when `site` is set |
 | One `middleware.ts` | One in any folder |
-| `useRouter().push()` | `location.assign()` |
+| `useRouter().push()` | `location.assign()`, a full load |
 | `NEXT_PUBLIC_` | `FERRO_PUBLIC_`, read with `import.meta.env` |
 
 `page.tsx`, `layout.tsx`, `loading.tsx`, `error.tsx`, `not-found.tsx`, `[slug]`, `(group)` and `"use client"` work much the same. Unlike in Next.js, `"use client"` components are separate React roots.

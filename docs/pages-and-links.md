@@ -34,12 +34,28 @@ export function Menu() {
 
 `Link` makes an ordinary link and adds two things:
 
-- **It loads early.** In browsers that support it, such as Chrome and Edge, the next page starts loading when the pointer rests on the link. Turn this off for one link with `prefetch={false}`. Do that for links that change something, such as "Log out".
+- **It loads early.** The next page starts loading when the pointer rests on the link. Turn this off for one link with `prefetch={false}`. Do that for links that change something, such as "Log out".
 - **It knows the current page.** The link to the page you are on gets `aria-current="page"`. Style it in Tailwind with `aria-[current=page]:font-bold`.
 
-Each click opens a complete new page. State inside components, such as a counter, starts again. Keep things that must survive in the address, a cookie or `localStorage`.
+### Keep things running between pages
 
-To fade between pages, set `navigation: { viewTransitions: true }` in `ferrojs.config.ts`. The starter app already does. Browsers without support change pages normally, and people who ask for less motion see no fade.
+With `navigation: { client: true }` in `ferrojs.config.ts`, a `Link` changes only the parts of the page that are different. The starter app already does this. It means:
+
+- **Components in a `layout.tsx` keep running** when the next page has the same layout: an open menu stays open, music keeps playing, a cart keeps its items.
+- **Components in a `page.tsx` start again** on each page.
+- The back button returns to the same place on the page.
+
+It adds about 2 KB of JavaScript to every page. If JavaScript is off or something goes wrong, the link loads the page normally.
+
+Good to know:
+
+- An ordinary `<a>` always loads the whole page. Use it for links that log someone out.
+- While the next page loads, `<html>` has `aria-busy="true"`, so you can show a loading bar with CSS. The page appears once all its data is there, so `loading.tsx` shows only on a full load.
+- For visitor statistics, listen for each new page: `document.addEventListener("ferro:navigate", ...)`.
+
+Without this setting, each click opens a complete new page and all state starts again. The next page then loads early only in some browsers, such as Chrome and Edge.
+
+To fade between pages, set `navigation: { client: true, viewTransitions: true }`. The starter app already does. Browsers without support change pages normally, and people who ask for less motion see no fade.
 
 ### Go to a page from code
 

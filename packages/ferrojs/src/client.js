@@ -58,15 +58,17 @@ class FerroIsland extends HTMLElement {
     const hidden = this.querySelector(":scope > template[data-ferro-slot]");
     const html = hidden?.innerHTML ?? this.querySelector("ferro-slot")?.innerHTML;
     if (html !== undefined) {
-      props.children = createElement("ferro-slot", {
+      this.inside = { __html: html };
+      props.children = this.slotElement = createElement("ferro-slot", {
         style: { display: "contents" },
         suppressHydrationWarning: true,
-        dangerouslySetInnerHTML: { __html: html },
+        dangerouslySetInnerHTML: this.inside,
       });
     }
     hidden?.remove();
     this.lastChild.remove();
-    const element = createElement(module[this.getAttribute("name")], props);
+    this.component = module[this.getAttribute("name")];
+    const element = createElement(this.component, props);
     const options = { identifierPrefix: this.getAttribute("prefix") };
     if (this.getAttribute("mode") === "only") {
       this.root = createRoot(this, options);
@@ -75,6 +77,24 @@ class FerroIsland extends HTMLElement {
       this.root = hydrateRoot(this, element, options);
     }
     this.setAttribute("ready", "");
+  }
+
+  /** Keeps this component on the next page (navigate.js). Returns the server content in it: [old, new]. */
+  update(next) {
+    if (!this.root) return;
+    const props = next.getAttribute("props");
+    if (props !== this.getAttribute("props")) {
+      this.setAttribute("props", props);
+      // The same element for the server content, so that React leaves it alone.
+      this.root.render(createElement(this.component, { ...JSON.parse(props), ...(this.slotElement && { children: this.slotElement }) }));
+    }
+    const hidden = next.querySelector(":scope > template[data-ferro-slot]");
+    const content = hidden?.content ?? next.querySelector("ferro-slot");
+    if (!this.inside || !content) return;
+    // What React puts there if the component hides the content now and shows it later.
+    this.inside.__html = (hidden ?? content).innerHTML;
+    const shown = this.querySelector("ferro-slot");
+    if (shown) return [shown, content];
   }
 
   disconnectedCallback() {

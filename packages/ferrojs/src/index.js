@@ -130,7 +130,7 @@ export function Link({ href, prefetch = true, ...props }) {
   const page = useContext(RenderContext);
   const inIsland = useContext(InsideIsland);
   const current = page && !inIsland && page.pathname === href ? "page" : undefined;
-  return createElement("a", { href, "data-prefetch": prefetch ? "" : undefined, "aria-current": current, ...props });
+  return createElement("a", { href, "data-link": "", "data-prefetch": prefetch ? "" : undefined, "aria-current": current, ...props });
 }
 
 // Keep in step with crates/ferro-server/src/images.rs.

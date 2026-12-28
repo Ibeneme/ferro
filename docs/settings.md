@@ -64,6 +64,7 @@ FerroJS always sends `x-content-type-options: nosniff`, `referrer-policy: strict
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `navigation.client` | `false` | [Change pages without a full reload](pages-and-links.md#keep-things-running-between-pages). The starter app turns it on. |
 | `navigation.prefetch` | `true` | Load linked pages early |
 | `navigation.viewTransitions` | `false` | Fade between pages |
 | `browser` | `"react"` | `"preact"` sends [much less JavaScript](caching.md#make-it-about-8-times-smaller) |

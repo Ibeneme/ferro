@@ -136,6 +136,11 @@ export interface FerroConfig {
    */
   browser?: "react" | "preact";
   navigation?: {
+    /**
+     * Change pages without loading them from the start, so that components in shared layouts keep
+     * running. Adds about 2 KB of JavaScript to every page. Off by default.
+     */
+    client?: boolean;
     /** Load linked pages just before they are clicked. On by default. */
     prefetch?: boolean;
     /** Fade between pages in browsers that support it. */
