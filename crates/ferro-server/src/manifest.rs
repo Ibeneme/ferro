@@ -1,6 +1,6 @@
 //! The build manifest: everything the server needs to know about an app.
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 
 pub const MANIFEST_VERSION: u32 = 2;
 
@@ -107,6 +107,16 @@ pub struct ServerConfig {
     pub trust_proxy: bool,
     pub allowed_hosts: Vec<String>,
     pub metrics: bool,
+    pub https: Option<Https>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Https {
+    pub cert: PathBuf,
+    pub key: PathBuf,
+    /// Visitors who arrive here without HTTPS are sent to the address with it.
+    pub redirect_port: Option<u16>,
 }
 
 impl Default for ServerConfig {
@@ -120,6 +130,7 @@ impl Default for ServerConfig {
             trust_proxy: false,
             allowed_hosts: vec![],
             metrics: false,
+            https: None,
         }
     }
 }

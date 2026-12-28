@@ -109,6 +109,16 @@ export interface FerroConfig {
     allowedHosts?: string[];
     /** Serve Prometheus metrics at /_ferro/metrics. */
     metrics?: boolean;
+    /**
+     * Speak HTTPS and HTTP/2 directly, with your own certificate files. Paths start at the project folder.
+     * New files are used within seconds, without a restart. Used by `start`; `dev` stays on HTTP.
+     */
+    https?: {
+      cert: string;
+      key: string;
+      /** Usually 80: visitors who arrive there are sent to HTTPS. */
+      redirectPort?: number;
+    };
   };
   runtime?: {
     /** Node.js processes to run. "auto" is one per CPU core. */

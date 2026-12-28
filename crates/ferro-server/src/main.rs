@@ -9,6 +9,7 @@ mod remote;
 mod router;
 mod server;
 mod shared;
+mod tls;
 mod worker;
 
 use bytes::Bytes;

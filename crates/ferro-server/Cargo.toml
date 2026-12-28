@@ -14,8 +14,8 @@ fast_image_resize = { version = "5.1.4", features = ["image"] }
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 http-body-util = "0.1"
-hyper = { version = "1", features = ["client", "http1", "server"] }
-hyper-util = { version = "0.1", features = ["http1", "server-graceful", "tokio"] }
+hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
+hyper-util = { version = "0.1", features = ["http1", "http2", "tokio"] }
 image = { version = "0.25.9", default-features = false, features = ["jpeg", "png", "webp"] }
 moka = { version = "0.12", features = ["sync"] }
 percent-encoding = "2"

@@ -10,6 +10,7 @@ use crate::{
     manifest::{MANIFEST_VERSION, Manifest, Mode, Redirect, Route},
     router::{Params, Router, split_path},
     shared::Shared,
+    tls::Tls,
     worker::{Pool, RequestHead, Upload, WorkerBody, WorkerError},
 };
 use bytes::Bytes;
@@ -21,7 +22,7 @@ use hyper::{
     header::{self, HeaderName, HeaderValue},
     service::service_fn,
 };
-use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use moka::sync::Cache;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use std::{
@@ -101,12 +102,23 @@ pub async fn run(options: Options) -> Result<(), BoxError> {
 
     let host = options.host.unwrap_or(config.server.host.clone());
     let port = options.port.unwrap_or(config.server.port);
+    let tls = config.server.https.clone().map(Tls::new).transpose()?;
     let listener = TcpListener::bind((host.as_str(), port)).await.map_err(|e| match e.kind() {
         std::io::ErrorKind::AddrInUse => {
             format!("port {port} is already in use. Try: ferrojs start --port {}", port.wrapping_add(1))
         }
         _ => format!("cannot listen on {host}:{port}: {e}"),
     })?;
+    let address = listener.local_addr()?;
+    let mut doors = vec![];
+    if let Some(from) = config.server.https.as_ref().and_then(|h| h.redirect_port) {
+        let listener = TcpListener::bind((host.as_str(), from)).await;
+        doors.push((
+            listener.map_err(|e| format!("cannot listen on {host}:{from} (server.https.redirectPort): {e}"))?,
+            Door::ToHttps(address.port()),
+        ));
+    }
+    doors.push((listener, tls.map_or(Door::Plain, Door::Https)));
 
     let headers = config
         .security
@@ -169,13 +181,13 @@ pub async fn run(options: Options) -> Result<(), BoxError> {
         manifest,
     });
 
-    let address = listener.local_addr()?;
+    let scheme = if app.manifest.config.server.https.is_some() { "https" } else { "http" };
     let shown = if address.ip().is_unspecified() { "localhost".into() } else { address.ip().to_string() };
-    println!("\n  FerroJS is running at http://{shown}:{}\n", address.port());
+    println!("\n  FerroJS is running at {scheme}://{shown}:{}\n", address.port());
     if let Some(pool) = &app.pool {
         tracing::info!(workers = pool.size(), "starting JavaScript workers");
     }
-    serve(app, listener).await
+    serve(app, doors).await
 }
 
 /// Used by `ferrojs build`. Each line of `list` is a picture as in `/_ferro/image?<line>`.
@@ -191,56 +203,100 @@ pub async fn prepare_images(dist: &Path, list: &Path) -> Result<(), BoxError> {
     Ok(())
 }
 
-async fn serve(app: Arc<App>, listener: TcpListener) -> Result<(), BoxError> {
-    let config = &app.manifest.config.server;
-    let connections = Arc::new(Semaphore::new(config.max_connections));
-    let mut http = hyper::server::conn::http1::Builder::new();
-    http.timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(15)).max_buf_size(64 * 1024);
-    let mut shutdown = std::pin::pin!(shutdown_signal());
+/// How visitors reach a listener. Requests carry it as an extension.
+#[derive(Clone)]
+enum Door {
+    Plain,
+    Https(Arc<Tls>),
+    /// Sends everyone to HTTPS on this port.
+    ToHttps(u16),
+}
 
+/// Serves one connection. When the server stops, its open requests may finish.
+macro_rules! drive {
+    ($connection:expr, $closing:expr) => {{
+        let mut connection = std::pin::pin!($connection);
+        // Errors here are visitors disconnecting.
+        tokio::select! {
+            _ = connection.as_mut() => {}
+            _ = $closing.changed() => {
+                connection.as_mut().graceful_shutdown();
+                let _ = connection.await;
+            }
+        }
+    }};
+}
+
+async fn listen(app: Arc<App>, listener: TcpListener, door: Door, connections: Arc<Semaphore>) -> BoxError {
+    let mut http1 = hyper::server::conn::http1::Builder::new();
+    http1.timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(15)).max_buf_size(64 * 1024);
+    let mut http2 = hyper::server::conn::http2::Builder::new(TokioExecutor::new());
+    http2
+        .timer(TokioTimer::new())
+        .keep_alive_interval(Duration::from_secs(20))
+        .max_concurrent_streams(100)
+        .max_header_list_size(64 * 1024);
     loop {
         // Waiting for a free slot leaves new connections in the operating system's queue.
-        let permit = tokio::select! {
-            p = connections.clone().acquire_owned() => p?,
-            _ = &mut shutdown => break,
+        let permit = match connections.clone().acquire_owned().await {
+            Ok(permit) => permit,
+            Err(error) => return error.into(),
         };
-        let (stream, peer) = tokio::select! {
-            accepted = listener.accept() => match accepted {
-                Ok(accepted) => accepted,
-                Err(error) => {
-                    // Usually "too many open files"; pause instead of spinning.
-                    tracing::error!(%error, "could not accept a connection");
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    continue;
-                }
-            },
-            _ = &mut shutdown => break,
+        let (stream, peer) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(error) => {
+                // Usually "too many open files"; pause instead of spinning.
+                tracing::error!(%error, "could not accept a connection");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
         };
         let _ = stream.set_nodelay(true);
-        let app = app.clone();
         let mut closing = app.closing.subscribe();
+        let (app, from) = (app.clone(), door.clone());
         let service = service_fn(move |request: Request<Incoming>| {
             let app = app.clone();
-            async move { Ok::<_, std::convert::Infallible>(app.respond(request.map(|body| Upload(Some(body))), peer).await) }
+            let mut request = request.map(|body| Upload(Some(body)));
+            request.extensions_mut().insert(from.clone());
+            async move { Ok::<_, std::convert::Infallible>(app.respond(request, peer).await) }
         });
-        let connection = http.serve_connection(TokioIo::new(stream), service).with_upgrades();
+        let (http1, http2, door) = (http1.clone(), http2.clone(), door.clone());
         tokio::spawn(async move {
-            let mut connection = std::pin::pin!(connection);
-            // Errors here are visitors disconnecting.
-            tokio::select! {
-                _ = connection.as_mut() => {}
-                _ = closing.changed() => {
-                    connection.as_mut().graceful_shutdown();
-                    let _ = connection.await;
-                }
+            let _permit = permit;
+            let Door::Https(tls) = door else {
+                return drive!(http1.serve_connection(TokioIo::new(stream), service).with_upgrades(), closing);
+            };
+            let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(10), tls.acceptor().accept(stream)).await
+            else {
+                return;
+            };
+            if stream.get_ref().1.alpn_protocol() == Some(b"h2") {
+                drive!(http2.serve_connection(TokioIo::new(stream), service), closing);
+            } else {
+                drive!(http1.serve_connection(TokioIo::new(stream), service).with_upgrades(), closing);
             }
-            drop(permit);
         });
+    }
+}
+
+async fn serve(app: Arc<App>, doors: Vec<(TcpListener, Door)>) -> Result<(), BoxError> {
+    let config = &app.manifest.config.server;
+    let connections = Arc::new(Semaphore::new(config.max_connections));
+    let mut listening = tokio::task::JoinSet::new();
+    for (listener, door) in doors {
+        if let Door::Https(tls) = &door {
+            tokio::spawn(tls.clone().watch());
+        }
+        listening.spawn(listen(app.clone(), listener, door, connections.clone()));
+    }
+    tokio::select! {
+        _ = shutdown_signal() => {}
+        failed = listening.join_next() => return Err(failed.ok_or("no listener")??),
     }
 
     tracing::info!("shutting down");
     app.shutting_down.store(true, SeqCst);
-    drop(listener);
+    listening.shutdown().await;
     if let Some(pool) = &app.pool {
         pool.stop();
     }
@@ -420,7 +476,7 @@ impl App {
         response
     }
 
-    async fn route(&self, request: Request<Upload>, peer: SocketAddr, id: &str) -> Response {
+    async fn route(&self, mut request: Request<Upload>, peer: SocketAddr, id: &str) -> Response {
         let config = &self.manifest.config;
         let raw_path = request.uri().path().to_owned();
         match raw_path.as_str() {
@@ -430,7 +486,11 @@ impl App {
             _ => {}
         }
 
-        // HTTP/1.1 clients send Host; the URI has it only for proxy-style requests.
+        // HTTP/2 has the host in the URI. The app finds it in the usual header.
+        if let (hyper::Version::HTTP_2, Some(host)) = (request.version(), request.uri().authority()) {
+            let host = HeaderValue::from_str(host.as_str()).unwrap_or(HeaderValue::from_static(""));
+            request.headers_mut().insert(header::HOST, host);
+        }
         let host = request.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("localhost").to_owned();
         if host.is_empty() || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:[]_".contains(&b)) {
             return text(400, "Bad Host header");
@@ -440,6 +500,11 @@ impl App {
         let allowed = &config.server.allowed_hosts;
         if !allowed.is_empty() && !allowed.iter().any(|a| a.eq_ignore_ascii_case(hostname)) {
             return text(421, "Unknown host");
+        }
+        if let Some(Door::ToHttps(port)) = request.extensions().get() {
+            let port = if *port == 443 { String::new() } else { format!(":{port}") };
+            let path = request.uri().path_and_query().map_or("/", |p| p.as_str());
+            return redirect(308, &format!("https://{hostname}{port}{path}"));
         }
 
         // Invalid in a URL, and browsers treat it as "/", which could turn a redirect into another site.
@@ -708,7 +773,8 @@ impl App {
     ) -> RequestHead {
         let trust_proxy = self.manifest.config.server.trust_proxy;
         let forwarded_proto = parts.headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok());
-        let scheme = if trust_proxy && forwarded_proto == Some("https") { "https" } else { "http" };
+        let is_https = matches!(parts.extensions.get(), Some(Door::Https(_)));
+        let scheme = if is_https || trust_proxy && forwarded_proto == Some("https") { "https" } else { "http" };
         let mut headers: Vec<(String, String)> = parts
             .headers
             .iter()

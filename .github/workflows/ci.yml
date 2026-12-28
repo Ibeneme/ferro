@@ -33,7 +33,7 @@ jobs:
       - if: ${{ !cancelled() }}
         run: node --test tests/dev.test.mjs
       - if: ${{ !cancelled() }}
-        run: node --test tests/features.test.mjs
+        run: node --test tests/features.test.mjs tests/https.test.mjs
       - if: ${{ !cancelled() }}
         run: node scripts/pack.mjs --local
       - run: node tests/smoke.mjs release/create-ferrojs-*.tgz release/ferrojs-*.tgz

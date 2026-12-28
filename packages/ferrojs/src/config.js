@@ -22,6 +22,7 @@ const SCHEMA = {
   server: {
     host: is.string, port: is.port, shutdownTimeout: is.count, bodyLimit: is.size, maxConnections: is.positive,
     trustProxy: is.boolean, allowedHosts: is.strings, metrics: is.boolean,
+    https: { cert: is.string, key: is.string, redirectPort: is.port },
   },
   runtime: {
     workers: [(v) => v === "auto" || is.positive[0](v), '"auto" or a whole number above 0'], concurrency: is.positive,
@@ -70,6 +71,7 @@ export function validate(config, schema = SCHEMA, prefix = "") {
 export function serverConfig({ server = {}, runtime = {}, cache = {}, images = {}, security = {}, compression = true, redirects = [] }) {
   const { prepare, ...imageSettings } = images;
   const { csp, ...securitySettings } = security;
+  if (server.https && !(server.https.cert && server.https.key)) throw new Error('"server.https" needs both files: { cert: "cert.pem", key: "key.pem" }.');
   const policy = contentPolicy({ security, images });
   if (policy && Object.keys(security.headers ?? {}).some((name) => name.toLowerCase() === POLICY_HEADER)) {
     throw new Error('Use either "security.csp" or a content-security-policy in "security.headers", not both.');
