@@ -138,11 +138,13 @@ const WIDTHS = [160, 320, 480, 640, 828, 1080, 1280, 1600, 1920, 2560];
 
 /**
  * A picture that loads fast. Your own .jpg, .png and .webp files are sent as WebP in the size
- * the screen needs. Width and height stop the page from jumping.
+ * the screen needs. Width and height stop the page from jumping. Pictures from other websites
+ * need `optimize` and their host in images.remote.
  */
-export function Image({ priority = false, optimize = true, src, width, sizes, ...props }) {
+export function Image({ priority = false, optimize, src, width, sizes, ...props }) {
   const sources = {};
-  if (optimize && /^\/(?!\/)[^?#]+\.(jpe?g|png|webp)$/i.test(src)) {
+  const isOwn = /^\/(?!\/)[^?#]+\.(jpe?g|png|webp)$/i.test(src);
+  if (isOwn ? optimize !== false : optimize && /^https?:\/\//.test(src)) {
     const at = (w) => `/_ferro/image?src=${encodeURIComponent(src)}&w=${w}`;
     // Sharp screens need twice the width. Without a usual size, offer all of them.
     const enough = sizes ? WIDTHS.length : WIDTHS.findIndex((w) => w >= width * 2) + 1 || WIDTHS.length;

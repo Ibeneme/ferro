@@ -69,6 +69,9 @@ FerroJS always sends `x-content-type-options: nosniff`, `referrer-policy: strict
 | `navigation.viewTransitions` | `false` | Fade between pages |
 | `browser` | `"react"` | `"preact"` sends [much less JavaScript](caching.md#make-it-about-8-times-smaller) |
 | `images.quality` | `92` | 1 to 100. Lower makes smaller pictures. |
+| `images.avif` | `true` | Also make AVIF copies, about half as large as WebP |
+| `images.remote` | `[]` | Other websites whose [pictures](pages-and-links.md#pictures-from-other-websites) may be made smaller |
+| `images.prepare` | `true` | Convert the pictures of `static` pages during the build |
 | `cache.maxSize` | `"128MB"` | Memory for kept pages and data. The least used are dropped first. |
 | `performance.maxClientJS` | none | Largest JavaScript per page |
 | `compression` | `true` | Smaller downloads |

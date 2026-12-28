@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createServer, mergeConfig } from "vite";
 import { WebSocketServer } from "ws";
 import { ACTIONS } from "./action.js";
-import { loadConfig, serverConfig } from "./config.js";
+import { loadConfig, remoteOrigin, serverConfig } from "./config.js";
 import { cleanId, ferro, ROUTES_ID, unmarkedMessage, walk } from "./plugin.js";
 import { createHandler, readBody, routeSettings } from "./render.js";
 import { fillPath, matchRoute, sortRoutes, splitPath } from "./routes.js";
@@ -142,8 +142,11 @@ export async function startDev(rootDir, { port, host } = {}) {
     if (req.originalUrl.startsWith("/_ferro/image?")) {
       // Pictures are only converted in production.
       const src = new URL(req.originalUrl, "http://localhost").searchParams.get("src") ?? "";
-      if (!/^\/(?![/\\])/.test(src)) return void res.writeHead(404).end();
-      return void res.writeHead(307, { location: encodeURI(src) }).end();
+      if (/^\/(?![/\\])/.test(src)) return void res.writeHead(307, { location: encodeURI(src) }).end();
+      const origin = URL.parse(src)?.origin;
+      if (config.images?.remote?.some((entry) => remoteOrigin(entry) === origin)) return void res.writeHead(307, { location: new URL(src).href }).end();
+      server.config.logger.error(`\n  <Image src="${src}" optimize> needs its host in ferrojs.config: images: { remote: ["${URL.parse(src)?.host ?? "images.example.com"}"] }\n`);
+      return void res.writeHead(404).end();
     }
     try {
       const result = await respond(req);

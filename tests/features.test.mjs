@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -19,8 +20,10 @@ before(async () => {
   process.env.NOTES_FILE = path.join(temp, "notes");
   await mkdir(path.join(dir, "public"), { recursive: true });
   await writeFile(path.join(dir, "public/photo.png"), png(1200, 900));
+  await writeFile(path.join(dir, "public/smooth.png"), png(1200, 900, false));
   const built = await ferro(dir, "build");
   assert.equal(built.code, 0, built.output);
+  assert.match(built.output, /Prepared \d+ smaller pictures/);
   app = await start(dir, { runtime: { workers: 2 } });
 });
 after(async () => {
@@ -201,7 +204,7 @@ test("stopping the server closes sockets politely", async () => {
 test("pictures get smaller only when that helps", async () => {
   const html = await app.text("/");
   const [first] = /\/_ferro\/image\?[^ ]+/.exec(html);
-  const webp = { accept: "image/avif,image/webp,*/*" };
+  const webp = { accept: "image/webp,*/*" };
   const small = await app.get(first.replaceAll("&amp;", "&"), { headers: webp });
   assert.equal(small.headers.get("content-type"), "image/webp");
   const bytes = Buffer.from(await small.arrayBuffer());
@@ -216,6 +219,54 @@ test("pictures get smaller only when that helps", async () => {
   for (const bad of ["src=%2Fphoto.png&w=641", "src=%2F..%2Fmanifest.json&w=640", "src=https%3A%2F%2Fevil.example%2Fa.png&w=640", ""]) {
     assert.equal((await app.get(`/_ferro/image?${bad}`, { headers: webp })).status, 404, bad);
   }
+});
+
+test("pictures from other websites, and AVIF in the background", async (t) => {
+  // A photo without see-through parts or a colour profile, which can become AVIF.
+  const photo = Buffer.from(await (await app.get("/_ferro/image?src=%2Fsmooth.png&w=1280", { headers: { accept: "image/webp" } })).arrayBuffer());
+  let asked = 0;
+  const other = http.createServer((req, res) => {
+    asked++;
+    if (req.url === "/photo.webp?v=1") return res.end(photo);
+    if (req.url === "/moved") return res.writeHead(302, { location: "/photo.webp?v=1" }).end();
+    if (req.url === "/away") return res.writeHead(302, { location: "http://127.0.0.1:1/secret" }).end();
+    if (req.url === "/text") return res.end("not a picture");
+    if (req.url === "/huge") return void res.end(Buffer.alloc(26 * 1024 * 1024));
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => other.listen(0, "127.0.0.1", resolve));
+  t.after(() => other.close());
+  const site = `http://127.0.0.1:${other.address().port}`;
+  const server = await start(dir, { runtime: { workers: 1 }, images: { remote: [site, "localhost"] } }, "pictures");
+  t.after(() => server.stop());
+  const get = (src, accept = "image/avif,image/webp,*/*") => server.get(`/_ferro/image?src=${encodeURIComponent(src)}&w=640`, { headers: { accept } });
+
+  const answers = await Promise.all([1, 2, 3].map(() => get(`${site}/photo.webp?v=1`)));
+  for (const a of answers) assert.equal(a.headers.get("content-type"), "image/webp");
+  assert.equal(answers[0].headers.get("cache-control"), "public, max-age=60", "a smaller one follows");
+  assert.equal(asked, 1, "fetched once for everyone");
+  const webp = (await answers[0].arrayBuffer()).byteLength;
+  let better;
+  for (let i = 0; i < 200 && better?.headers.get("content-type") !== "image/avif"; i++) {
+    await sleep(100);
+    better = await get(`${site}/photo.webp?v=1`);
+  }
+  assert.equal(better.headers.get("content-type"), "image/avif");
+  assert.ok((await better.arrayBuffer()).byteLength < webp);
+  assert.equal((await get(`${site}/photo.webp?v=1`, "image/webp")).headers.get("content-type"), "image/webp");
+  assert.equal(asked, 1);
+
+  assert.equal((await get(`${site}/moved`)).status, 200, "redirects to a listed host");
+  for (const path of ["/away", "/text", "/huge", "/missing"]) {
+    const answer = await get(site + path);
+    assert.equal(answer.status, 302, path);
+    assert.equal(answer.headers.get("location"), site + path);
+  }
+  assert.match(server.log(), /127\.0\.0\.1:1\/secret is not in images\.remote/);
+  // Listed only by name, so it must be on the public internet.
+  assert.equal((await get("https://localhost/a.png")).status, 302);
+  assert.match(server.log(), /no public address/);
+  for (const bad of ["http://127.0.0.1:1/a.png", "https://evil.example/a.png", "//evil.example/a.png"]) assert.equal((await get(bad)).status, 404, bad);
 });
 
 const hasRedis = !!process.env.REDIS_URL || spawnSync("redis-server", ["--version"]).status === 0;

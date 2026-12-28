@@ -16,6 +16,13 @@ const is = {
   list: [Array.isArray, "a list"],
 };
 
+/** "images.example.com" -> "https://images.example.com", or null when it is not a host. */
+export function remoteOrigin(entry) {
+  if (typeof entry !== "string") return null;
+  const url = URL.parse(entry.includes("://") ? entry : `https://${entry}`);
+  return url && /^https?:$/.test(url.protocol) && !url.username && url.href === `${url.origin}/` && !/[*/]$|\*/.test(entry) ? url.origin : null;
+}
+
 const SCHEMA = {
   site: [(v) => /^https?:\/\/[^/?#]+$/.test(v) && URL.canParse(v), 'your address without a path, such as "https://example.com"'],
   server: {
@@ -27,7 +34,10 @@ const SCHEMA = {
     requestTimeout: is.positive, maxPendingRequests: is.count, maxMemoryPerWorker: is.size, hangTimeout: is.positive,
   },
   cache: { maxSize: is.size },
-  images: { quality: [(v) => Number.isInteger(v) && v >= 1 && v <= 100, "a number from 1 to 100"] },
+  images: {
+    quality: [(v) => Number.isInteger(v) && v >= 1 && v <= 100, "a number from 1 to 100"], avif: is.boolean, prepare: is.boolean,
+    remote: [(v) => Array.isArray(v) && v.every(remoteOrigin), 'a list of hosts, such as ["images.example.com"]'],
+  },
   security: {
     csrf: is.boolean, allowedOrigins: is.strings, headers: is.object,
     rateLimit: { windowMs: is.positive, max: is.positive },
@@ -63,6 +73,7 @@ export function validate(config, schema = SCHEMA, prefix = "") {
 
 /** The part of the config the Rust server reads. */
 export function serverConfig({ server = {}, runtime = {}, cache = {}, images = {}, security = {}, compression = true, redirects = [] }) {
+  const { prepare, ...imageSettings } = images;
   const size = (object, key) => (object[key] === undefined ? {} : { [key]: parseSize(object[key]) });
   return {
     server: { ...server, ...size(server, "bodyLimit") },
@@ -72,7 +83,7 @@ export function serverConfig({ server = {}, runtime = {}, cache = {}, images = {
       ...(runtime.workers === undefined ? {} : { workers: runtime.workers === "auto" ? 0 : runtime.workers }),
     },
     cache: size(cache, "maxSize"),
-    images,
+    images: imageSettings,
     security: {
       csrf: true,
       ...security,

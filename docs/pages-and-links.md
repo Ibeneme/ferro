@@ -163,11 +163,11 @@ export default function PhotoPage() {
 
 Put your best, full-size picture in `public`. On the live site, `Image`:
 
-- sends each visitor a copy in the size their screen needs, as WebP, which is usually much smaller
+- sends each visitor a copy in the size their screen needs, as WebP or AVIF, which are usually much smaller
 - keeps the colours of phone photos, and turns photos the right way up
 - waits to load a picture until it is near the screen
 
-A 2.4 MB photo of 6016 pixels became 69 KB at 1600 pixels in our test.
+In our test, four large photos became 89 to 130 KB as WebP at 1600 pixels, and about half of that as AVIF, with no difference we could see.
 
 | Option | Meaning |
 |---|---|
@@ -176,8 +176,28 @@ A 2.4 MB photo of 6016 pixels became 69 KB at 1600 pixels in our test.
 | `sizes` | When the width changes with the screen, such as `sizes="(max-width: 700px) 100vw, 50vw"` |
 | `optimize={false}` | Send the original file |
 
-Drawings and screenshots in PNG stay exact or nearly so. SVG and GIF files, and pictures from other websites, are sent unchanged. For higher or lower quality, set [`images.quality`](settings.md#others).
+Drawings and screenshots in PNG stay exact or nearly so. SVG, GIF and moving pictures are sent unchanged. Phone photos with wide colours stay WebP, because AVIF copies would look dull. For higher or lower quality, set [`images.quality`](settings.md#others).
 
-The first visitor to ask for a size waits a moment, often under half a second, while it is made. After that it is ready for everyone, also after a restart. `npm run dev` always shows the original.
+`npm run build` prepares the pictures on `static` pages, for up to one minute. For all others, the first visitor waits a moment, often under half a second, while the WebP copy is made. The AVIF copy follows in the background. After that both are ready for everyone, also after a restart. `npm run dev` always shows the original.
 
 Next: [Components](components.md)
+
+### Pictures from other websites
+
+Pictures in Supabase, Firebase or another storage can be made small too. List the hosts in `ferrojs.config.ts`:
+
+```ts
+images: { remote: ["images.example.com"] }
+```
+
+Then add `optimize`:
+
+```tsx
+<Image src="https://images.example.com/photo.jpg" alt="Our shop" width={600} height={400} optimize />
+```
+
+- List only hosts you trust. Anyone can ask your server to fetch any picture from them.
+- A changed picture shows up after about a day. Use a new address to show it at once.
+- Files over 25 MB, and pictures that cannot be fetched, come from the other website directly.
+- They use at most about 1 GB of disk space. The oldest are deleted first.
+- A name must lead to a public address. For storage in your own network, write the whole address, such as `"http://storage:9000"`.

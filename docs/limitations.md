@@ -8,8 +8,6 @@ FerroJS 0.3 is young. It has many automatic tests but has not run real productio
 |---|---|
 | API routes | [Server functions](data.md#on-the-server-after-a-click-server-functions), or your API, Firebase or Supabase directly |
 | React Server Components | `load` |
-| Smaller copies of pictures from other websites | Put them in `public`, or use an image service |
-| AVIF pictures | WebP |
 | Cache that survives a restart without Redis | Pages are made again on the first visit |
 | HTTP/2 and HTTPS | Put a proxy in front |
 | Edge and serverless platforms | A normal server or container |

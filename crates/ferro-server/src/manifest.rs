@@ -162,11 +162,14 @@ impl Default for CacheConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct ImagesConfig {
     pub quality: u8,
+    pub avif: bool,
+    /// Hosts whose pictures may be fetched and converted.
+    pub remote: Vec<String>,
 }
 
 impl Default for ImagesConfig {
     fn default() -> Self {
-        Self { quality: 92 }
+        Self { quality: 92, avif: true, remote: vec![] }
     }
 }
 

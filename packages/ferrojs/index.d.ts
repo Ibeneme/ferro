@@ -122,7 +122,15 @@ export interface FerroConfig {
   };
   cache?: { maxSize?: number | string };
   /** Quality of converted pictures, 1 to 100. The default, 92, looks the same as the original to most people. */
-  images?: { quality?: number };
+  images?: {
+    quality?: number;
+    /** Also make AVIF copies, which are about half as large as WebP. On by default. */
+    avif?: boolean;
+    /** Websites whose pictures <Image optimize> may fetch and convert, such as "images.example.com". */
+    remote?: string[];
+    /** Convert the pictures on static pages during the build, for up to a minute. On by default. */
+    prepare?: boolean;
+  };
   security?: {
     /** Block form posts from other websites. On by default. */
     csrf?: boolean;
@@ -223,7 +231,7 @@ export const Image: ComponentType<
   ImgHTMLAttributes<HTMLImageElement> & { src: string; alt: string; width: number; height: number;
     /** Load at once. For the main picture at the top of a page. */
     priority?: boolean;
-    /** Set to false to send the original file. */
+    /** Set to false to send the original file. Set to true for pictures from hosts in `images.remote`. */
     optimize?: boolean }
 >;
 export function Await<T>(props: { promise: Promise<T>; fallback?: ReactNode; children: (value: T) => ReactNode }): ReactNode;

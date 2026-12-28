@@ -27,7 +27,7 @@ export async function copyApp(name, from = "tests/fixture") {
   return dir;
 }
 
-export const ferro = (dir, ...args) => run(process.execPath, [cli, ...args], { cwd: dir });
+export const ferro = (dir, ...args) => run(process.execPath, [cli, ...args], { cwd: dir, env: { ...process.env, FERRO_SERVER } });
 
 /** Starts a program and waits until `url` answers. */
 async function launch(args, dir, ready, env = {}) {
@@ -81,13 +81,13 @@ export async function start(dir, config = {}, name = "run", files = {}) {
 export const dev = (dir, port) => launch([cli, "dev", "--port", String(port)], dir, "/");
 
 /** A picture with smooth colours and sharp lines, written by hand to need no library. */
-export function png(width, height) {
+export function png(width, height, lines = true) {
   const rows = Buffer.alloc((width * 3 + 1) * height);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const at = y * (width * 3 + 1) + 1 + x * 3;
-      const line = (x ^ y) % 64 === 0 ? 90 : 0;
-      rows[at] = (x * 255) / width; rows[at + 1] = (y * 255) / height; rows[at + 2] = 100 + line + ((x * 7919 + y * 104729) % 23);
+      const line = lines && (x ^ y) % 64 === 0 ? 90 : 0;
+      rows[at] = (x * 255) / width; rows[at + 1] = (y * 255) / height; rows[at + 2] = 100 + line + ((x * 7919 + y * 104729) % 23) + (lines ? 0 : 50 * Math.sin(x / 9) * Math.cos(y / 7));
     }
   }
   const chunk = (type, data) => {

@@ -1,5 +1,6 @@
 // Production build: two Vite builds, prerendering, then the manifest the Rust server reads.
 import react from "@vitejs/plugin-react";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -10,6 +11,7 @@ import zlib from "node:zlib";
 import { build, mergeConfig } from "vite";
 import { hasActions } from "./action.js";
 import { builtAssets } from "./assets.js";
+import { serverBinary } from "./cli.js";
 import { loadConfig, parseSize, serverConfig } from "./config.js";
 import { staticPaths } from "./dev.js";
 import { isHidden } from "./metadata.js";
@@ -324,8 +326,26 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
     assets: sortKeys(files),
   };
   await writeFile(path.join(dist, "manifest.json"), JSON.stringify(manifest, null, 1));
+  if (config.images?.prepare !== false) await prepareImages(dist, finished, log);
   log(`\n  Built ${Object.keys(pages).length} static page(s) in ${((performance.now() - started) / 1000).toFixed(1)}s\n`);
   return manifest;
+}
+
+/** Makes the smaller pictures of static pages now, so that the first visitor does not wait for them. */
+async function prepareImages(dist, pages, log) {
+  const wanted = new Set();
+  for (const { html } of pages) for (const [, query] of html.matchAll(/\/_ferro\/image\?(src=%2F[^&\s"]+&amp;w=\d+)/g)) wanted.add(query.replace("&amp;", "&"));
+  if (!wanted.size) return;
+  const started = performance.now();
+  const list = path.join(dist, "images.txt");
+  await writeFile(list, [...wanted].join("\n"));
+  try {
+    const { stdout } = await promisify(execFile)(serverBinary(), ["--dist", dist, "--prepare-images", list]);
+    log(`\n  Prepared ${stdout.trim()} smaller pictures in ${((performance.now() - started) / 1000).toFixed(1)}s`);
+  } catch (error) {
+    log(`  Warning: pictures were not prepared and will be made for the first visitor. ${(error.stderr || error.message).trim()}`);
+  }
+  await rm(list);
 }
 
 const sortKeys = (object) => Object.fromEntries(Object.entries(object).sort(([a], [b]) => (a < b ? -1 : 1)));

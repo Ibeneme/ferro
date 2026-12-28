@@ -5,6 +5,7 @@ mod images;
 mod ipc;
 mod live;
 mod manifest;
+mod remote;
 mod router;
 mod server;
 mod shared;
@@ -44,6 +45,7 @@ fn main() {
 fn run() -> Result<(), BoxError> {
     let mut args = std::env::args().skip(1);
     let (mut dist, mut node, mut worker) = (None, None, None);
+    let mut prepare = None;
     let (mut host, mut port) = (std::env::var("HOST").ok(), std::env::var("PORT").ok());
     while let Some(flag) = args.next() {
         if flag == "--version" {
@@ -55,18 +57,24 @@ fn run() -> Result<(), BoxError> {
             "--dist" => dist = Some(PathBuf::from(value)),
             "--node" => node = Some(PathBuf::from(value)),
             "--worker" => worker = Some(PathBuf::from(value)),
+            "--prepare-images" => prepare = Some(PathBuf::from(value)),
             "--host" => host = Some(value),
             "--port" => port = Some(value),
             _ => return Err(format!("unknown option {flag}").into()),
         }
     }
     let port = port.map(|p| p.parse::<u16>().map_err(|_| format!("\"{p}\" is not a valid port"))).transpose()?;
+    let dist = dist.ok_or("--dist is required")?;
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    if let Some(list) = prepare {
+        return runtime.block_on(server::prepare_images(&dist, &list));
+    }
     let options = server::Options {
-        dist: dist.ok_or("--dist is required")?,
+        dist,
         node: node.unwrap_or_else(|| "node".into()),
         worker: worker.ok_or("--worker is required")?,
         host,
         port,
     };
-    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(server::run(options))
+    runtime.block_on(server::run(options))
 }

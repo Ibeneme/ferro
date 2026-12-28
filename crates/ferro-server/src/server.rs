@@ -28,7 +28,7 @@ use std::{
     fmt::Write as _,
     io::Write as _,
     net::{IpAddr, Ipv6Addr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::{
         Arc,
@@ -73,7 +73,7 @@ struct App {
     sockets: Router<Route>,
     actions: Route,
     assets: Assets,
-    images: Images,
+    images: Arc<Images>,
     cache: Arc<HtmlCache>,
     pool: Option<Arc<Pool>>,
     metrics: Metrics,
@@ -155,7 +155,7 @@ pub async fn run(options: Options) -> Result<(), BoxError> {
             cache: Default::default(),
         },
         assets,
-        images: Images::new(&options.dist, config.images.quality),
+        images: Arc::new(Images::new(&options.dist, config.images.clone())?),
         cache,
         pool,
         metrics: Default::default(),
@@ -176,6 +176,19 @@ pub async fn run(options: Options) -> Result<(), BoxError> {
         tracing::info!(workers = pool.size(), "starting JavaScript workers");
     }
     serve(app, listener).await
+}
+
+/// Used by `ferrojs build`. Each line of `list` is a picture as in `/_ferro/image?<line>`.
+pub async fn prepare_images(dist: &Path, list: &Path) -> Result<(), BoxError> {
+    let manifest: Manifest = serde_json::from_slice(&std::fs::read(dist.join("manifest.json"))?)?;
+    let images = Arc::new(Images::new(dist, manifest.config.images.clone())?);
+    let find = |line: &str| {
+        let (src, width) = Images::parse(line)?;
+        Some((images.local(manifest.assets.get(&src)?)?, width))
+    };
+    let wanted: Vec<_> = std::fs::read_to_string(list)?.lines().filter_map(find).collect();
+    println!("{}", images.prepare(wanted, Duration::from_secs(60)).await);
+    Ok(())
 }
 
 async fn serve(app: Arc<App>, listener: TcpListener) -> Result<(), BoxError> {
@@ -444,22 +457,7 @@ impl App {
             return self.file(asset, 200, request.headers()).await;
         }
         if is_read && raw_path == "/_ferro/image" {
-            let found = Images::parse(request.uri().query().unwrap_or(""));
-            let Some((asset, width)) = found.and_then(|(src, w)| Some((self.manifest.assets.get(&src)?, w))) else {
-                return text(404, "No such picture");
-            };
-            return match self.images.serve(asset, width, request.headers()).await {
-                Ok(Some(response)) => response,
-                Ok(None) => {
-                    let mut original = self.file(asset, 200, request.headers()).await;
-                    original.headers_mut().append(header::VARY, HeaderValue::from_static("accept"));
-                    original
-                }
-                Err(error) => {
-                    tracing::warn!(file = asset.file, %error, "could not convert a picture; sending the original");
-                    self.file(asset, 200, request.headers()).await
-                }
-            };
+            return self.image(&request).await;
         }
 
         let ip = self.client_ip(request.headers(), peer);
@@ -528,6 +526,47 @@ impl App {
             tracing::error!(file = asset.file, %error, "could not read a built file");
             status_page(500)
         })
+    }
+
+    async fn image(&self, request: &Request<Upload>) -> Response {
+        let Some((src, width)) = Images::parse(request.uri().query().unwrap_or("")) else {
+            return text(404, "No such picture");
+        };
+        let headers = request.headers();
+        if let Some(asset) = self.manifest.assets.get(&src) {
+            let made = match self.images.local(asset) {
+                Some(source) => self.images.serve(&source, width, headers).await,
+                None => Ok(None),
+            };
+            if let Err(error) = &made {
+                tracing::warn!(file = asset.file, %error, "could not convert a picture; sending the original");
+            }
+            if let Ok(Some(response)) = made {
+                return response;
+            }
+            let mut original = self.file(asset, 200, headers).await;
+            original.headers_mut().append(header::VARY, HeaderValue::from_static("accept"));
+            return original;
+        }
+        if !self.images.remote.allows(&src) {
+            if src.starts_with("http") {
+                tracing::warn!(src, "a picture was refused because its host is not in images.remote");
+            }
+            return text(404, "No such picture");
+        }
+        let made = match self.images.web(&src).await {
+            Ok(source) => self.images.serve(&source, width, headers).await,
+            Err(error) => Err(error),
+        };
+        match made {
+            Ok(Some(response)) => response,
+            result => {
+                if let Err(error) = result {
+                    tracing::warn!(src, %error, "could not convert a picture; the browser gets the original");
+                }
+                redirect(302, &src)
+            }
+        }
     }
 
     async fn not_found(&self, headers: &HeaderMap) -> Response {
