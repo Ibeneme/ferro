@@ -17,6 +17,7 @@ import { staticPaths } from "./dev.js";
 import { isHidden } from "./metadata.js";
 import { auditPages, robots, sitemap } from "./seo.js";
 import { ferro, relative, ROUTES_ID, STYLES_ID, unmarkedMessage } from "./plugin.js";
+import { contentPolicy, POLICY_HEADER } from "./policy.js";
 import { createHandler, readBody } from "./render.js";
 import { matchRoute, splitPath } from "./routes.js";
 
@@ -76,6 +77,7 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
   const root = rootDir.replaceAll("\\", "/");
   const config = await loadConfig(rootDir, "production");
   const server = serverConfig(config);
+  const policy = contentPolicy(config);
   const dist = path.join(rootDir, ".ferro/build");
   await rm(dist, { recursive: true, force: true });
   const state = {};
@@ -166,7 +168,7 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
 
   // 3. Load the app once to read its settings and render static pages.
   const app = (await import(pathToFileURL(path.join(dist, "server/entry.js")).href)).default;
-  const handler = createHandler(app, builtAssets(dist), { navigation: config.navigation, site: config.site });
+  const handler = createHandler(app, builtAssets(dist), { navigation: config.navigation, site: config.site, policy });
   const routes = await handler.preload();
 
   for (const { route, mode } of routes) {
@@ -198,7 +200,7 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
     const content = await readBody(result);
     await writeFile(file, content);
     if (result.status === 200) finished.push({ html: content.toString(), meta: result.meta });
-    return describe(file, content, TYPES.html);
+    return { ...(await describe(file, content, TYPES.html)), policy: result.headers.find(([name]) => name === POLICY_HEADER)?.[1] };
   };
   const jobs = [];
   for (const { route, modules, mode } of routes) {
@@ -317,6 +319,7 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
     build: createHash("sha256").update((await Promise.all(serverFiles.map((f) => readFile(path.join(dist, "server", f))))).join("")).digest("hex").slice(0, 16),
     navigation: config.navigation ?? {},
     site: config.site,
+    policy,
     config: server,
     routes: routes.map(({ route, mode, cache }) => ({ id: route.id, segments: route.segments, mode, middleware: route.middleware.length > 0, cache })),
     sockets: app.sockets.map(({ id, segments }) => ({ id, segments, mode: "dynamic", middleware: false })),

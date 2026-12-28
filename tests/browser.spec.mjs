@@ -48,6 +48,19 @@ for (const mode of ["production", "development"]) {
       expect(problems).toEqual([]);
     });
 
+    for (const path of ["/smuggled", "/smuggled-live", "/smuggled-shared", "/guard/smuggled"]) {
+      test(`security.csp runs only the app's own scripts: ${path}`, async ({ page }) => {
+        test.skip(mode === "development", "the policy is for production");
+        await page.context().addCookies([{ name: "session", value: "ok", url: app.base }]);
+        await page.goto(app.base + path);
+        await page.waitForTimeout(300);
+        expect(await page.evaluate(() => [window.mine, window.evil])).toEqual(["<b>&", undefined]);
+        // The browser asks whether its copy is still good. The policy must stay the same.
+        await page.reload();
+        expect(await page.evaluate(() => [window.mine, window.evil])).toEqual(["<b>&", undefined]);
+      });
+    }
+
     test("client:visible and client:media wait for their moment", async ({ page }) => {
       await page.goto(`${app.base}/islands`);
       const island = (name) => page.locator(`ferro-island:has(> [data-testid=${name}])`);

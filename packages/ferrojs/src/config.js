@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { loadConfigFromFile, loadEnv } from "vite";
+import { contentPolicy, isPolicy, POLICY, POLICY_HEADER, remoteOrigin } from "./policy.js";
 import { parseRoute } from "./routes.js";
 
 const is = {
@@ -15,13 +16,6 @@ const is = {
   object: [(v) => v !== null && typeof v === "object" && !Array.isArray(v), "an object"],
   list: [Array.isArray, "a list"],
 };
-
-/** "images.example.com" -> "https://images.example.com", or null when it is not a host. */
-export function remoteOrigin(entry) {
-  if (typeof entry !== "string") return null;
-  const url = URL.parse(entry.includes("://") ? entry : `https://${entry}`);
-  return url && /^https?:$/.test(url.protocol) && !url.username && url.href === `${url.origin}/` && !/[*/]$|\*/.test(entry) ? url.origin : null;
-}
 
 const SCHEMA = {
   site: [(v) => /^https?:\/\/[^/?#]+$/.test(v) && URL.canParse(v), 'your address without a path, such as "https://example.com"'],
@@ -40,6 +34,7 @@ const SCHEMA = {
   },
   security: {
     csrf: is.boolean, allowedOrigins: is.strings, headers: is.object,
+    csp: [isPolicy, `true, or more sources per directive, such as { "connect-src": ["https://api.example.com"] }. Directives: ${Object.keys(POLICY).join(", ")}`],
     rateLimit: { windowMs: is.positive, max: is.positive },
   },
   browser: [(v) => v === "react" || v === "preact", '"react" or "preact"'],
@@ -74,6 +69,11 @@ export function validate(config, schema = SCHEMA, prefix = "") {
 /** The part of the config the Rust server reads. */
 export function serverConfig({ server = {}, runtime = {}, cache = {}, images = {}, security = {}, compression = true, redirects = [] }) {
   const { prepare, ...imageSettings } = images;
+  const { csp, ...securitySettings } = security;
+  const policy = contentPolicy({ security, images });
+  if (policy && Object.keys(security.headers ?? {}).some((name) => name.toLowerCase() === POLICY_HEADER)) {
+    throw new Error('Use either "security.csp" or a content-security-policy in "security.headers", not both.');
+  }
   const size = (object, key) => (object[key] === undefined ? {} : { [key]: parseSize(object[key]) });
   return {
     server: { ...server, ...size(server, "bodyLimit") },
@@ -86,11 +86,12 @@ export function serverConfig({ server = {}, runtime = {}, cache = {}, images = {
     images: imageSettings,
     security: {
       csrf: true,
-      ...security,
+      ...securitySettings,
       headers: {
         "x-content-type-options": "nosniff",
         "referrer-policy": "strict-origin-when-cross-origin",
         "x-frame-options": "SAMEORIGIN",
+        ...(policy && { [POLICY_HEADER]: policy }),
         ...security.headers,
       },
     },

@@ -6,6 +6,7 @@ import test from "node:test";
 import { parseSize, serverConfig, validate } from "../packages/ferrojs/src/config.js";
 import { getCookies } from "../packages/ferrojs/src/index.js";
 import { auditPages, sitemap } from "../packages/ferrojs/src/seo.js";
+import { allowScripts, contentPolicy } from "../packages/ferrojs/src/policy.js";
 import { mergeMetadata, resolveMetadata } from "../packages/ferrojs/src/metadata.js";
 import { checkConflicts, fillPath, matchRoute, parseRoute, sortRoutes } from "../packages/ferrojs/src/routes.js";
 import { copyApp, ferro } from "./helpers.mjs";
@@ -105,4 +106,20 @@ export const four = <Link>no address</Link>;`,
   const { code, output } = await ferro(dir, "check");
   assert.notEqual(code, 0);
   assert.deepEqual([...output.matchAll(/wrong\.tsx\((\d)|wrong\.tsx:(\d)/g)].map((m) => m[1] ?? m[2]).filter((v, i, a) => a.indexOf(v) === i), ["3", "4", "5", "6"], output);
+});
+
+test("security.csp", () => {
+  assert.equal(contentPolicy({}), undefined);
+  const policy = contentPolicy({
+    security: { csp: { "connect-src": ["https://api.example.com"], "object-src": ["https://x.example"] } },
+    images: { remote: ["img.example.com"] },
+  });
+  for (const part of ["script-src 'self';", "connect-src 'self' https://api.example.com;", "object-src https://x.example;", "blob: https://img.example.com;"]) {
+    assert.ok(policy.includes(part), `${part} in ${policy}`);
+  }
+  assert.match(allowScripts(policy, ["'nonce-a'"]), /^script-src 'nonce-a' 'self';/);
+  assert.equal(serverConfig({ security: { csp: true } }).security.csp, undefined);
+  assert.throws(() => serverConfig({ security: { csp: true, headers: { "Content-Security-Policy": "x" } } }), /not both/);
+  for (const bad of [{ "script-src": ["a; b"] }, { scripts: [] }, { "script-src": "x" }, "yes"]) assert.equal(validate({ security: { csp: bad } }).length, 1);
+  assert.deepEqual(validate({ security: { csp: { "script-src": ["https://x.example"] } } }), []);
 });

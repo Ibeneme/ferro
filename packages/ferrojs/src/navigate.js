@@ -24,7 +24,11 @@ function load(url, signal) {
   if (saved && Date.now() - saved.at < FRESH) return saved.promise;
   return fetch(url, { headers: { accept: "text/html", "x-ferro-navigate": "1" }, signal }).then(async (response) => {
     if (!response.headers.get("content-type")?.startsWith("text/html")) throw new Error("not a page");
-    return { url: response.url, next: new DOMParser().parseFromString(await response.text(), "text/html") };
+    const next = new DOMParser().parseFromString(await response.text(), "text/html");
+    // With security.csp, this page only runs its own scripts. A full load brings the policy of the next one.
+    const code = response.headers.has("content-security-policy") && [...next.scripts].some((s) => !s.src && (!s.type || /script|module/.test(s.type)));
+    if (code) throw new Error("needs a full load");
+    return { url: response.url, next };
   });
 }
 

@@ -1,8 +1,10 @@
 // Runs one request against the app. Shared by the dev server, the build and production workers.
 import { createElement as h, Fragment, Suspense } from "react";
 import { renderToPipeableStream, renderToStaticMarkup } from "react-dom/server";
+import { createHash, randomBytes } from "node:crypto";
 import { PassThrough, Readable } from "node:stream";
 import { ACTIONS, runAction } from "./action.js";
+import { allowScripts, POLICY_HEADER } from "./policy.js";
 import { NotFoundError, RedirectError } from "./index.js";
 import { InsideLayout, RenderContext } from "./context.js";
 import { mergeMetadata, metadataElements, resolveMetadata } from "./metadata.js";
@@ -73,7 +75,7 @@ const importAll = async (route) => {
 /**
  * @param app      the generated route table: { routes, root, sockets }
  * @param assets   { runtime, island(id), css(file) }
- * @param options  { dev, devHead, navigation, site, prerendered(pathname) }
+ * @param options  { dev, devHead, navigation, site, policy, prerendered(pathname) }
  */
 export function createHandler(app, assets, options = {}) {
   const routes = new Map(app.routes.map((r) => [r.id, r]));
@@ -107,7 +109,7 @@ export function createHandler(app, assets, options = {}) {
       if (mode === "static" && !cached && !options.dev) {
         // Only reached when middleware sits in front of a prerendered page.
         const html = await options.prerendered?.(new URL(req.url).pathname);
-        return html ? { status: 200, headers: [HTML], body: html } : renderNotFound(route, modules, params, req, requestId);
+        return html ? { status: 200, headers: [HTML, ...html.headers], body: html.body } : renderNotFound(route, modules, params, req, requestId);
       }
       const input = cached || mode === "static" ? sharedRequest(req.url, route.id, mode, req.signal) : req;
       return renderPage(route, modules, params, input, requestId, cached || whole || mode !== "dynamic");
@@ -197,9 +199,27 @@ export function createHandler(app, assets, options = {}) {
     }
   }
 
+  /**
+   * Lets a finished page run its own scripts. Everyone gets the same page, so a secret in it would not stay
+   * secret. The policy lists the scripts themselves instead. Only code written in the app knew the secret.
+   */
+  async function listScripts(result, nonce) {
+    const scripts = new Set();
+    const html = (await readBody(result)).toString().replaceAll(/<script[^>]*>/g, (tag, at, all) => {
+      const plain = tag.replace(` nonce="${nonce}"`, "");
+      if (plain === tag) return tag;
+      const text = all.slice(at + tag.length, all.indexOf("</script>", at));
+      if (text) scripts.add(`'sha256-${createHash("sha256").update(text).digest("base64")}'`);
+      return plain;
+    });
+    return { ...result, headers: [HTML, [POLICY_HEADER, allowScripts(options.policy, [...scripts])]], body: Buffer.from(html) };
+  }
+
   function renderDocument({ route, modules, content, metadata, files, params, request, requestId, complete, status, layoutData }) {
+    const nonce = options.policy && randomBytes(16).toString("base64");
     const page = {
       assets,
+      nonce,
       islands: {},
       started: {},
       preloaded: new Set(),
@@ -224,7 +244,7 @@ export function createHandler(app, assets, options = {}) {
     } else if (options.navigation?.prefetch !== false) {
       // Browsers that support this load a link when the visitor is about to click it. It is data, not a script.
       const rules = { prefetch: [{ where: { selector_matches: "a[data-prefetch]" }, eagerness: "moderate" }] };
-      extras.push(h("script", { key: "rules", type: "speculationrules", dangerouslySetInnerHTML: { __html: JSON.stringify(rules) } }));
+      extras.push(h("script", { key: "rules", type: "speculationrules", nonce, dangerouslySetInnerHTML: { __html: JSON.stringify(rules) } }));
     }
     if (options.navigation?.viewTransitions) {
       const css = "@media (prefers-reduced-motion: no-preference){@view-transition{navigation:auto}}";
@@ -265,9 +285,12 @@ export function createHandler(app, assets, options = {}) {
       let lateErrors = 0;
       const ready = () => {
         shellSent = true;
-        resolve({ status, meta, headers: [HTML], body: { pipe: stream.pipe, tail: () => (lateErrors ? lateErrorHtml(modules, params, requestId) : "") } });
+        const headers = nonce ? [HTML, [POLICY_HEADER, allowScripts(options.policy, [`'nonce-${nonce}'`])]] : [HTML];
+        const result = { status, meta, headers, body: { pipe: stream.pipe, tail: () => (lateErrors ? lateErrorHtml(modules, params, requestId, nonce) : "") } };
+        resolve(nonce && complete ? listScripts(result, nonce) : result);
       };
       const stream = renderToPipeableStream(h(RenderContext, { value: page }, tree), {
+        nonce,
         // A finished page needs no scripts to put its late parts in place.
         progressiveChunkSize: complete ? Infinity : undefined,
         onShellReady: complete ? undefined : ready,
@@ -288,7 +311,7 @@ export function createHandler(app, assets, options = {}) {
     });
   }
 
-  function lateErrorHtml(modules, params, requestId) {
+  function lateErrorHtml(modules, params, requestId, nonce) {
     const Component = modules.error?.default ?? DefaultError;
     let html;
     try {
@@ -298,7 +321,7 @@ export function createHandler(app, assets, options = {}) {
       html = "<p>Something went wrong</p>";
     }
     // The status was already sent, so replace each loading placeholder that will never finish.
-    return `<template id="ferro-error">${html}</template><script>(()=>{const e=document.getElementById("ferro-error");for(const t of document.querySelectorAll("template[data-dgst]")){let n=t.nextSibling,d=0;while(n&&!(n.nodeType===8&&n.data==="/$"&&d===0)){if(n.nodeType===8)d+=n.data[0]==="$"?1:n.data==="/$"?-1:0;const x=n.nextSibling;n.remove();n=x}t.after(e.content.cloneNode(true))}})()</script>`;
+    return `<template id="ferro-error">${html}</template><script${nonce ? ` nonce="${nonce}"` : ""}>(()=>{const e=document.getElementById("ferro-error");for(const t of document.querySelectorAll("template[data-dgst]")){let n=t.nextSibling,d=0;while(n&&!(n.nodeType===8&&n.data==="/$"&&d===0)){if(n.nodeType===8)d+=n.data[0]==="$"?1:n.data==="/$"?-1:0;const x=n.nextSibling;n.remove();n=x}t.after(e.content.cloneNode(true))}})()</script>`;
   }
 
   /** The page for URLs that match no route. */

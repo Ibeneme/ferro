@@ -69,6 +69,10 @@ impl Assets {
         if asset.compressed {
             response = response.header(header::VARY, "accept-encoding");
         }
+        // Also with 304, or browsers would replace it with the general one.
+        if let Some(policy) = &asset.policy {
+            response = response.header(header::CONTENT_SECURITY_POLICY, policy);
+        }
         if status == 200 && etag_matches(request, &asset.etag) {
             return Ok(response.status(304).body(empty()).unwrap());
         }

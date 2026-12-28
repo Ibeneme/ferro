@@ -16,7 +16,7 @@ for (const mode of ["production", "preact", "development"]) {
       await mkdir(path.join(dir, "public"), { recursive: true });
       await writeFile(path.join(dir, "public/file.txt"), "a file");
       if (mode === "development") return void (app = await dev(dir, 4980 + info.workerIndex));
-      if (mode === "preact") await writeFile(path.join(dir, "ferrojs.config.js"), 'export default { browser: "preact", navigation: { client: true } };');
+      if (mode === "preact") await writeFile(path.join(dir, "ferrojs.config.js"), 'export default { browser: "preact", navigation: { client: true }, security: { csp: true } };');
       const { code, output } = await ferro(dir, "build");
       expect(code, output).toBe(0);
       app = await start(dir, { runtime: { workers: 1 } });
@@ -100,7 +100,8 @@ for (const mode of ["production", "preact", "development"]) {
       await expect(page.getByTestId("late")).toBeVisible();
       await expect(page.getByText("wait", { exact: true })).toHaveCount(0);
       await expect(page.locator("html")).not.toHaveAttribute("aria-busy");
-      expect(await same(page)).toBe(true);
+      // The preact app has security.csp, where a page with its own inline script needs a full load.
+      expect(await same(page)).toBe(mode !== "preact");
     });
 
     test("scroll position, places on a page and the back button", async ({ page }) => {

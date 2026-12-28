@@ -122,6 +122,9 @@ export function publish(topic, data) {
   globalThis.__ferroPublish(topic, data);
 }
 
+/** The secret for <script nonce={useNonce()}> when security.csp is on. Only outside "use client" components. */
+export const useNonce = () => useContext(RenderContext)?.nonce;
+
 export const defineConfig = (config) => config;
 export const defineMiddleware = (middleware) => middleware;
 

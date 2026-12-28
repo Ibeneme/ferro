@@ -136,6 +136,11 @@ export interface FerroConfig {
     csrf?: boolean;
     allowedOrigins?: string[];
     headers?: Record<string, string>;
+    /**
+     * Sends a strict Content-Security-Policy, which stops code that somebody smuggled into a page.
+     * Use an object to allow more, such as `{ "connect-src": ["https://api.example.com"] }`. Off by default.
+     */
+    csp?: boolean | Partial<Record<PolicyDirective, string[]>>;
     rateLimit?: { windowMs: number; max: number };
   };
   /**
@@ -162,8 +167,14 @@ export interface FerroConfig {
   vite?: UserConfig;
 }
 
+type PolicyDirective =
+  | "script-src" | "default-src" | "style-src" | "img-src" | "font-src" | "media-src" | "connect-src" | "frame-src"
+  | "worker-src" | "manifest-src" | "object-src" | "base-uri" | "form-action" | "frame-ancestors";
+
 export function defineConfig(config: FerroConfig): FerroConfig;
 export function defineMiddleware(middleware: Middleware): Middleware;
+/** The secret for `<script nonce={useNonce()}>` when `security.csp` is on. Only outside "use client" components. */
+export function useNonce(): string | undefined;
 export function notFound(): never;
 export function redirect(location: string, status?: 301 | 302 | 303 | 307 | 308): never;
 export function getCookies(request: Request): Record<string, string | undefined>;

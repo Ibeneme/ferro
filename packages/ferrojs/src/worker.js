@@ -6,6 +6,7 @@ import net from "node:net";
 import path from "node:path";
 import { Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
+import { POLICY_HEADER } from "./policy.js";
 import { createHandler } from "./render.js";
 import { builtAssets } from "./assets.js";
 import { checkTopic, encode, openSocket } from "./socket.js";
@@ -30,9 +31,10 @@ const sockets = new Map(app.sockets.map((s) => [s.id, s]));
 const handler = createHandler(app, builtAssets(dist), {
   navigation: manifest.navigation,
   site: manifest.site,
+  policy: manifest.policy,
   async prerendered(pathname) {
     const page = manifest.pages[decodeURIComponent(pathname)];
-    return page && readFile(path.join(dist, page.file));
+    return page && { headers: page.policy ? [[POLICY_HEADER, page.policy]] : [], body: await readFile(path.join(dist, page.file)) };
   },
 });
 await handler.preload();

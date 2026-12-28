@@ -79,6 +79,9 @@ pub struct Asset {
     /// True when `<file>.br` and `<file>.gz` exist.
     #[serde(default)]
     pub compressed: bool,
+    /// The Content-Security-Policy of a page with inline scripts.
+    #[serde(default)]
+    pub policy: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
