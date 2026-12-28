@@ -63,12 +63,14 @@ function load(url, headers, seconds) {
   const args = ["-c", "2,3", "wrk", "-t2", "-c64", `-d${seconds}s`, "--latency"];
   for (const [k, v] of Object.entries(headers)) args.push("-H", `${k}: ${v}`);
   const out = execFileSync("taskset", [...args, `http://127.0.0.1:${PORT}${url}`]).toString();
-  assert.doesNotMatch(out, /Non-2xx|Socket errors/, out);
+  // Answers slower than wrk's 2 seconds are a result to report. Anything else means the test is broken.
+  assert.doesNotMatch(out, /Non-2xx|(connect|read|write) [1-9]/, out);
+  const slow = Number(/timeout (\d+)/.exec(out)?.[1] ?? 0);
   const ms = (label) => {
     const [, n, unit] = new RegExp(`${label}%\\s+([\\d.]+)(us|ms|s)`).exec(out);
     return n * { us: 0.001, ms: 1, s: 1000 }[unit];
   };
-  return { rps: Number(/Requests\/sec:\s+([\d.]+)/.exec(out)[1]), p50: ms(50), p99: ms(99) };
+  return { rps: Number(/Requests\/sec:\s+([\d.]+)/.exec(out)[1]), p50: ms(50), p99: ms(99), slow };
 }
 
 const samples = [];
@@ -135,6 +137,7 @@ const report = [
   table("Median time in ms (lower is better)", each("p50", 2)),
   table("Slowest 1% in ms (lower is better)", each("p99", 2)),
   table("Other", [
+    ["Answers that took over 2 seconds, all rounds", ...names.map((n) => samples.filter((s) => s.server === n).reduce((sum, s) => sum + s.slow, 0))],
     one("Start until first answer, ms", (e) => Math.round(median(e.start))),
     one("Memory at rest, MB", (e) => Math.round(median(e.idle))),
     one("Memory after load, MB", (e) => Math.round(median(e.busy))),

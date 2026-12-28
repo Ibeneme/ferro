@@ -307,6 +307,9 @@ test("a visitor who leaves stops the work", async () => {
     controller.abort();
     await sleep(300);
     assert.deepEqual(await (await single.get("/api/cancelled?count")).json(), { cancelled: 2 });
+    await assert.rejects(single.get("/dynamic?q=slow", { signal: AbortSignal.timeout(100) }));
+    await sleep(500);
+    assert.doesNotMatch(single.log(), /visitor left/);
   } finally {
     await single.stop();
   }

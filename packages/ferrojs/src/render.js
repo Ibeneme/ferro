@@ -154,6 +154,8 @@ export function createHandler(app, assets, options = {}) {
 
   /** Shows the right page for a thrown redirect, response, not-found or error. */
   async function renderFailure(error, route, modules, settled, params, request, requestId, complete = true) {
+    // Nobody is waiting, so do not log an error or build an error page.
+    if (request.signal.aborted) throw error;
     if (error instanceof RedirectError) return { status: error.status, headers: [["location", error.location]], body: "" };
     if (error instanceof Response) return fromResponse(error);
     const missing = error instanceof NotFoundError;
