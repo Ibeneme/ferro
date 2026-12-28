@@ -19,7 +19,7 @@ for (const mode of ["production", "development"]) {
         const { code, output } = await ferro(dir, "build");
         expect(code, output).toBe(0);
         app = await start(dir, { runtime: { workers: 2 } });
-      } else app = await dev(dir, 4950 + info.workerIndex);
+      } else app = await dev(dir, 4960 + info.workerIndex);
     });
     test.afterAll(() => app?.stop());
 

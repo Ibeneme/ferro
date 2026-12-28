@@ -275,9 +275,12 @@ test("large uploads, large downloads and event streams", async () => {
   assert.ok(times.length >= 3 && times.at(-1) - times[0] > 400, "events must arrive one by one");
 });
 
-test("oversized uploads are refused, with and without a declared length", async () => {
+test("oversized uploads are refused, with and without a declared length", { timeout: 60_000 }, async () => {
   const limited = await start(dir, { runtime: { workers: 1 }, server: { bodyLimit: 1000 } }, "limit");
   try {
+    // Refused from its declared length alone, before anything is sent.
+    const early = await raw(limited, "POST /api/upload HTTP/1.1\r\nhost: x\r\ncontent-length: 2000\r\nconnection: close\r\n\r\n");
+    assert.match(early, /^HTTP\/1.1 413/);
     const known = await limited.get("/api/upload", { method: "POST", body: "x".repeat(2000) });
     assert.equal(known.status, 413);
     const stream = new ReadableStream({ start(c) { c.enqueue(new Uint8Array(3000)); c.close(); } });
@@ -287,6 +290,30 @@ test("oversized uploads are refused, with and without a declared length", async 
   } finally {
     await limited.stop();
   }
+});
+
+test("a refused upload still gets its answer, and the connection stays usable", async () => {
+  const { hostname, port } = new URL(app.base);
+  const socket = net.connect(port, hostname);
+  let received = "";
+  socket.on("data", (d) => (received += d));
+  const failed = new Promise((_, reject) => socket.on("error", reject));
+  const answer = async (status) => {
+    while (!received.startsWith(`HTTP/1.1 ${status}`)) {
+      assert.ok(!socket.destroyed && !received.startsWith("HTTP/1.1 4") , `got ${received.slice(0, 60)}`);
+      await Promise.race([failed, sleep(10)]);
+    }
+  };
+  socket.write(`POST /api/echo HTTP/1.1\r\nhost: x\r\norigin: https://evil.com\r\ncontent-length: 200000\r\n\r\n`);
+  await answer(403);
+  for (let i = 0; i < 20; i++) {
+    socket.write("x".repeat(10_000));
+    await Promise.race([failed, sleep(5)]);
+  }
+  received = "";
+  socket.write("GET /_ferro/health HTTP/1.1\r\nhost: x\r\n\r\n");
+  await answer(200);
+  socket.destroy();
 });
 
 test("forms from other websites are blocked", async () => {

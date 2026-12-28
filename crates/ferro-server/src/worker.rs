@@ -380,7 +380,7 @@ impl Pool {
     pub async fn call(
         &self,
         head: RequestHead,
-        body: Option<hyper::body::Incoming>,
+        body: Option<Upload>,
         body_limit: usize,
     ) -> Result<(ResponseHead, WorkerBody), WorkerError> {
         let limit = Duration::from_millis(self.config.request_timeout);
@@ -390,7 +390,7 @@ impl Pool {
     async fn call_inner(
         &self,
         head: RequestHead,
-        body: Option<hyper::body::Incoming>,
+        body: Option<Upload>,
         body_limit: usize,
     ) -> Result<(ResponseHead, WorkerBody), WorkerError> {
         let permit = match self.slots.clone().try_acquire_owned() {
@@ -464,13 +464,7 @@ impl Drop for Waiting<'_> {
     }
 }
 
-async fn upload(
-    connection: Arc<Connection>,
-    id: u32,
-    mut body: hyper::body::Incoming,
-    limit: usize,
-    credit: Arc<Semaphore>,
-) {
+async fn upload(connection: Arc<Connection>, id: u32, mut body: Upload, limit: usize, credit: Arc<Semaphore>) {
     let mut total = 0;
     while let Some(next) = body.frame().await {
         let Ok(next) = next else {
@@ -662,6 +656,47 @@ impl Drop for WorkerBody {
             }
         }
         if self.socket { &self.connection.sockets } else { &self.connection.in_flight }.fetch_sub(1, SeqCst);
+    }
+}
+
+/// What a visitor sends. If it is not needed, the rest is read and thrown away: closing the
+/// connection while they are still sending would destroy the answer on its way to them.
+pub struct Upload(pub Option<hyper::body::Incoming>);
+
+const MAX_UNWANTED: usize = 1024 * 1024;
+
+impl Body for Upload {
+    type Data = Bytes;
+    type Error = hyper::Error;
+
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context) -> Poll<Option<Result<Frame<Bytes>, hyper::Error>>> {
+        match &mut self.0 {
+            Some(body) => Pin::new(body).poll_frame(cx),
+            None => Poll::Ready(None),
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.0.as_ref().is_none_or(|body| body.is_end_stream())
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.0.as_ref().map(|body| body.size_hint()).unwrap_or_default()
+    }
+}
+
+impl Drop for Upload {
+    fn drop(&mut self) {
+        let Some(mut body) = self.0.take().filter(|b| !b.is_end_stream()) else { return };
+        tokio::spawn(timeout(Duration::from_secs(5), async move {
+            let mut total = 0;
+            while let Some(Ok(frame)) = body.frame().await {
+                total += frame.data_ref().map_or(0, Bytes::len);
+                if total > MAX_UNWANTED {
+                    return;
+                }
+            }
+        }));
     }
 }
 

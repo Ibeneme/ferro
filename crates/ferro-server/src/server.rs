@@ -9,7 +9,7 @@ use crate::{
     manifest::{MANIFEST_VERSION, Manifest, Mode, Redirect, Route},
     router::{Params, Router, split_path},
     shared::Shared,
-    worker::{Pool, RequestHead, WorkerBody, WorkerError},
+    worker::{Pool, RequestHead, Upload, WorkerBody, WorkerError},
 };
 use bytes::Bytes;
 use futures_util::{FutureExt, SinkExt, StreamExt};
@@ -200,9 +200,9 @@ async fn serve(app: Arc<App>, listener: TcpListener) -> Result<(), BoxError> {
         let _ = stream.set_nodelay(true);
         let app = app.clone();
         let mut closing = app.closing.subscribe();
-        let service = service_fn(move |request| {
+        let service = service_fn(move |request: Request<Incoming>| {
             let app = app.clone();
-            async move { Ok::<_, std::convert::Infallible>(app.respond(request, peer).await) }
+            async move { Ok::<_, std::convert::Infallible>(app.respond(request.map(|body| Upload(Some(body))), peer).await) }
         });
         let connection = http.serve_connection(TokioIo::new(stream), service).with_upgrades();
         tokio::spawn(async move {
@@ -374,7 +374,7 @@ fn is_hop_by_hop(name: &str) -> bool {
 }
 
 impl App {
-    async fn respond(&self, request: Request<Incoming>, peer: SocketAddr) -> Response {
+    async fn respond(&self, request: Request<Upload>, peer: SocketAddr) -> Response {
         let started = Instant::now();
         let is_head = request.method() == Method::HEAD;
         let (method, path) = (request.method().clone(), request.uri().path().to_owned());
@@ -401,7 +401,7 @@ impl App {
         response
     }
 
-    async fn route(&self, request: Request<Incoming>, peer: SocketAddr, id: &str) -> Response {
+    async fn route(&self, request: Request<Upload>, peer: SocketAddr, id: &str) -> Response {
         let config = &self.manifest.config;
         let raw_path = request.uri().path().to_owned();
         match raw_path.as_str() {
@@ -557,7 +557,7 @@ impl App {
         route: &Route,
         params: Params,
         path: &str,
-        request: Request<Incoming>,
+        request: Request<Upload>,
         id: &str,
     ) -> Response {
         let Some(pool) = self.pool.clone() else { return status_page(500) };
@@ -691,7 +691,7 @@ impl App {
         &self,
         route: &Route,
         params: Params,
-        mut request: Request<Incoming>,
+        mut request: Request<Upload>,
         host: &str,
         ip: IpAddr,
         id: &str,
@@ -746,7 +746,7 @@ impl App {
         &self,
         route: &Route,
         params: Params,
-        request: Request<Incoming>,
+        request: Request<Upload>,
         host: &str,
         ip: IpAddr,
         id: &str,
