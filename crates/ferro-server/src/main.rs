@@ -1,10 +1,12 @@
 //! ferro-server: runs a built FerroJS app. See docs/how-it-works.md.
 mod assets;
 mod cache;
+mod images;
 mod ipc;
 mod manifest;
 mod router;
 mod server;
+mod shared;
 mod worker;
 
 use bytes::Bytes;

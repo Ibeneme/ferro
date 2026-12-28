@@ -4,12 +4,15 @@ use crate::{
     assets::{Assets, accepts, etag_matches},
     cache::{Entry, HtmlCache, Outcome, Rendered, compressible_type},
     empty, full,
+    images::Images,
+    ipc,
     manifest::{MANIFEST_VERSION, Manifest, Mode, Redirect, Route},
     router::{Params, Router, split_path},
-    worker::{Pool, RequestHead, WorkerError},
+    shared::Shared,
+    worker::{Pool, RequestHead, WorkerBody, WorkerError},
 };
 use bytes::Bytes;
-use futures_util::FutureExt;
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use http_body_util::BodyExt;
 use hyper::{
     HeaderMap, Method, Request, StatusCode,
@@ -17,10 +20,7 @@ use hyper::{
     header::{self, HeaderName, HeaderValue},
     service::service_fn,
 };
-use hyper_util::{
-    rt::{TokioIo, TokioTimer},
-    server::graceful::GracefulShutdown,
-};
+use hyper_util::rt::{TokioIo, TokioTimer};
 use moka::sync::Cache;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use std::{
@@ -36,7 +36,18 @@ use std::{
     task::{Context, Poll},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tokio::{net::TcpListener, sync::Semaphore};
+use tokio::{
+    net::TcpListener,
+    sync::{Semaphore, watch},
+};
+use tokio_tungstenite::{
+    WebSocketStream,
+    tungstenite::{
+        self, Message,
+        handshake::derive_accept_key,
+        protocol::{CloseFrame, Role, WebSocketConfig, frame::coding::CloseCode},
+    },
+};
 
 pub struct Options {
     pub dist: PathBuf,
@@ -58,13 +69,18 @@ struct App {
     manifest: Manifest,
     routes: Router<Route>,
     redirects: Router<Redirect>,
+    sockets: Router<Route>,
+    actions: Route,
     assets: Assets,
+    images: Images,
     cache: Arc<HtmlCache>,
     pool: Option<Arc<Pool>>,
     metrics: Metrics,
     hits: Option<Cache<IpAddr, Arc<AtomicU32>>>,
     headers: Vec<(HeaderName, HeaderValue)>,
     shutting_down: AtomicBool,
+    /// Tells connections to finish. Each holds a receiver until it has ended.
+    closing: watch::Sender<()>,
     request_ids: AtomicU64,
 }
 
@@ -98,17 +114,42 @@ pub async fn run(options: Options) -> Result<(), BoxError> {
         .map(|(k, v)| Ok((k.parse::<HeaderName>()?, v.parse::<HeaderValue>()?)))
         .collect::<Result<Vec<_>, BoxError>>()
         .map_err(|e| format!("security.headers: {e}"))?;
-    let cache = HtmlCache::new(config.cache.max_size);
-    let needs_workers = manifest.routes.iter().any(|r| r.mode != Mode::Static || r.middleware);
+    let shared = match std::env::var("FERRO_CACHE_URL") {
+        Ok(url) if !url.is_empty() => Some(
+            // The error could contain the password, so it is not shown.
+            Shared::new(&url, build_id(&raw))
+                .map_err(|_| "FERRO_CACHE_URL is not a valid Redis address, such as redis://localhost:6379")?,
+        ),
+        _ => None,
+    };
+    let cache = HtmlCache::new(config.cache.max_size, shared);
+    let needs_workers = manifest.actions
+        || !manifest.sockets.is_empty()
+        || manifest.routes.iter().any(|r| r.mode != Mode::Static || r.middleware);
     let pool = needs_workers.then(|| {
-        let cache = cache.clone();
-        let on_invalidate = Arc::new(move |tags: Vec<String>| cache.invalidate(tags));
-        Pool::start(config.runtime.clone(), options.node, options.worker, options.dist.clone(), on_invalidate)
+        let max_sockets = config.server.max_connections;
+        Pool::start(
+            config.runtime.clone(),
+            options.node,
+            options.worker,
+            options.dist.clone(),
+            cache.clone(),
+            max_sockets,
+        )
     });
     let app = Arc::new(App {
         routes: Router::new(manifest.routes.iter().map(|r| (r.segments.clone(), r.clone()))),
         redirects: Router::new(config.redirects.iter().map(|r| (r.segments.clone(), r.clone()))),
+        sockets: Router::new(manifest.sockets.iter().map(|r| (r.segments.clone(), r.clone()))),
+        actions: Route {
+            id: ACTIONS.into(),
+            segments: vec![],
+            mode: Mode::Dynamic,
+            middleware: false,
+            cache: Default::default(),
+        },
         assets,
+        images: Images::new(&options.dist, config.images.quality),
         cache,
         pool,
         metrics: Default::default(),
@@ -117,6 +158,7 @@ pub async fn run(options: Options) -> Result<(), BoxError> {
         }),
         headers,
         shutting_down: Default::default(),
+        closing: watch::Sender::new(()),
         request_ids: Default::default(),
         manifest,
     });
@@ -133,7 +175,6 @@ pub async fn run(options: Options) -> Result<(), BoxError> {
 async fn serve(app: Arc<App>, listener: TcpListener) -> Result<(), BoxError> {
     let config = &app.manifest.config.server;
     let connections = Arc::new(Semaphore::new(config.max_connections));
-    let graceful = GracefulShutdown::new();
     let mut http = hyper::server::conn::http1::Builder::new();
     http.timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(15)).max_buf_size(64 * 1024);
     let mut shutdown = std::pin::pin!(shutdown_signal());
@@ -158,14 +199,22 @@ async fn serve(app: Arc<App>, listener: TcpListener) -> Result<(), BoxError> {
         };
         let _ = stream.set_nodelay(true);
         let app = app.clone();
+        let mut closing = app.closing.subscribe();
         let service = service_fn(move |request| {
             let app = app.clone();
             async move { Ok::<_, std::convert::Infallible>(app.respond(request, peer).await) }
         });
-        let connection = graceful.watch(http.serve_connection(TokioIo::new(stream), service));
+        let connection = http.serve_connection(TokioIo::new(stream), service).with_upgrades();
         tokio::spawn(async move {
+            let mut connection = std::pin::pin!(connection);
             // Errors here are visitors disconnecting.
-            let _ = connection.await;
+            tokio::select! {
+                _ = connection.as_mut() => {}
+                _ = closing.changed() => {
+                    connection.as_mut().graceful_shutdown();
+                    let _ = connection.await;
+                }
+            }
             drop(permit);
         });
     }
@@ -177,7 +226,8 @@ async fn serve(app: Arc<App>, listener: TcpListener) -> Result<(), BoxError> {
         pool.stop();
     }
     let limit = Duration::from_millis(config.shutdown_timeout);
-    if tokio::time::timeout(limit, graceful.shutdown()).await.is_err() {
+    app.closing.send_replace(());
+    if tokio::time::timeout(limit, app.closing.closed()).await.is_err() {
         tracing::warn!("some requests did not finish before shutdownTimeout");
     }
     Ok(())
@@ -193,6 +243,78 @@ async fn shutdown_signal() {
     }
     #[cfg(windows)]
     tokio::signal::ctrl_c().await.expect("Ctrl+C handler");
+}
+
+const ACTIONS: &str = "/_ferro/action";
+/// Largest WebSocket message a visitor may send. Below `ipc::WINDOW`, or it could never be passed on.
+const MAX_MESSAGE: usize = 128 * 1024;
+/// A visitor who accepts nothing for this long has gone away.
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+const PING_EVERY: Duration = Duration::from_secs(30);
+
+/// The same for every machine that runs the same build.
+fn build_id(manifest: &[u8]) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    manifest.hash(&mut hash);
+    format!("{:016x}", hash.finish())
+}
+
+/// Carries messages between a visitor and a worker until one of them ends it.
+async fn run_socket(
+    mut socket: WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>,
+    mut worker: WorkerBody,
+    mut closing: watch::Receiver<()>,
+) {
+    let mut ping = tokio::time::interval(PING_EVERY);
+    let mut heard = Instant::now();
+    let reason = loop {
+        tokio::select! {
+            message = socket.next() => {
+                heard = Instant::now();
+                match message {
+                    Some(Ok(Message::Text(text))) => worker.push(ipc::TEXT, text.as_bytes()).await,
+                    Some(Ok(Message::Binary(data))) => worker.push(ipc::TEXT + 1, &data).await,
+                    // Pings are answered by the library.
+                    Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => {}
+                    Some(Err(tungstenite::Error::Capacity(_))) => break CloseCode::Size,
+                    // Left, broke the rules or sent too much. Dropping `worker` tells the app.
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => return drop(socket.close(None).await),
+                }
+            }
+            message = worker.next() => {
+                let message = match message {
+                    Some(Ok(message)) if !message.is_empty() => message,
+                    Some(Ok(_)) => continue,
+                    Some(Err(_)) => break CloseCode::Restart,
+                    None => break CloseCode::Normal,
+                };
+                let data = message.slice(1..);
+                let message = match (message[0], data) {
+                    (ipc::TEXT, data) => Message::text(String::from_utf8_lossy(&data).into_owned()),
+                    (_, data) => Message::Binary(data),
+                };
+                let sent = tokio::time::timeout(SEND_TIMEOUT, socket.send(message)).await;
+                if !matches!(sent, Ok(Ok(()))) {
+                    return;
+                }
+            }
+            _ = ping.tick() => {
+                if heard.elapsed() > PING_EVERY * 5 / 2 || socket.send(Message::Ping(Bytes::new())).await.is_err() {
+                    return;
+                }
+            }
+            _ = closing.changed() => break CloseCode::Away,
+        }
+    };
+    let close = socket.close(Some(CloseFrame { code: reason, reason: "".into() }));
+    let _ = tokio::time::timeout(Duration::from_secs(1), close).await;
+    if reason == CloseCode::Size {
+        // Ending while the rest of the message arrives would destroy the reason on its way.
+        let mut nowhere = tokio::io::sink();
+        let rest = tokio::io::copy(socket.get_mut(), &mut nowhere);
+        let _ = tokio::time::timeout(Duration::from_secs(1), rest).await;
+    }
 }
 
 fn text(status: u16, message: &str) -> Response {
@@ -315,6 +437,24 @@ impl App {
         if let (true, true, Some(asset)) = (is_read, is_plain, self.manifest.assets.get(&decoded)) {
             return self.file(asset, 200, request.headers()).await;
         }
+        if is_read && raw_path == "/_ferro/image" {
+            let found = Images::parse(request.uri().query().unwrap_or(""));
+            let Some((asset, width)) = found.and_then(|(src, w)| Some((self.manifest.assets.get(&src)?, w))) else {
+                return text(404, "No such picture");
+            };
+            return match self.images.serve(asset, width, request.headers()).await {
+                Ok(Some(response)) => response,
+                Ok(None) => {
+                    let mut original = self.file(asset, 200, request.headers()).await;
+                    original.headers_mut().append(header::VARY, HeaderValue::from_static("accept"));
+                    original
+                }
+                Err(error) => {
+                    tracing::warn!(file = asset.file, %error, "could not convert a picture; sending the original");
+                    self.file(asset, 200, request.headers()).await
+                }
+            };
+        }
 
         let ip = self.client_ip(request.headers(), peer);
         if let (Some(hits), Some(limit)) = (&self.hits, &config.security.rate_limit) {
@@ -335,10 +475,23 @@ impl App {
             return redirect(308, &format!("{}{query}", raw_path.trim_end_matches('/')));
         }
         let is_safe = is_read || request.method() == Method::OPTIONS;
-        if config.security.csrf && !is_safe && !self.same_origin(request.headers(), &host) {
+        let is_action = raw_path.starts_with("/_ferro/action/") && self.manifest.actions;
+        if is_action && request.method() != Method::POST {
+            return text(405, "Method not allowed");
+        }
+        let wants_socket =
+            request.headers().get(header::UPGRADE).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"));
+        if let (true, Some((route, params))) = (wants_socket, self.sockets.find(&path)) {
+            return self.socket(route, params, request, &host, ip, id).await;
+        }
+        // Actions change data, so they are always protected.
+        if (config.security.csrf || is_action) && !is_safe && !self.same_origin(request.headers(), &host) {
             return text(403, "Cross-site request blocked. Add the site to security.allowedOrigins to allow it.");
         }
 
+        if is_action {
+            return self.dynamic(&self.actions, Params::default(), request, &host, ip, id).await;
+        }
         let Some((route, params)) = self.routes.find(&path) else {
             return self.not_found(request.headers()).await;
         };
@@ -434,6 +587,7 @@ impl App {
             params,
             cached: true,
             has_body: false,
+            socket: false,
             request_id: id.to_owned(),
         };
         let render = move || {
@@ -495,6 +649,99 @@ impl App {
         response
     }
 
+    /// What a worker gets to know about a visitor's request.
+    #[allow(clippy::too_many_arguments)]
+    fn head(
+        &self,
+        parts: &hyper::http::request::Parts,
+        route: &Route,
+        params: Params,
+        host: &str,
+        ip: IpAddr,
+        id: &str,
+        has_body: bool,
+    ) -> RequestHead {
+        let trust_proxy = self.manifest.config.server.trust_proxy;
+        let forwarded_proto = parts.headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok());
+        let scheme = if trust_proxy && forwarded_proto == Some("https") { "https" } else { "http" };
+        let mut headers: Vec<(String, String)> = parts
+            .headers
+            .iter()
+            .filter(|(name, _)| {
+                let name = name.as_str();
+                !is_hop_by_hop(name) && name != "x-real-ip" && (trust_proxy || !name.starts_with("x-forwarded-"))
+            })
+            .map(|(name, value)| (name.as_str().to_owned(), to_js(value)))
+            .collect();
+        headers.push(("x-real-ip".into(), ip.to_string()));
+        RequestHead {
+            method: parts.method.to_string(),
+            url: format!("{scheme}://{host}{}", parts.uri.path_and_query().map_or("/", |p| p.as_str())),
+            headers,
+            route_id: route.id.clone(),
+            params,
+            cached: false,
+            has_body,
+            socket: false,
+            request_id: id.to_owned(),
+        }
+    }
+
+    async fn socket(
+        &self,
+        route: &Route,
+        params: Params,
+        mut request: Request<Incoming>,
+        host: &str,
+        ip: IpAddr,
+        id: &str,
+    ) -> Response {
+        let Some(pool) = &self.pool else { return status_page(500) };
+        let get = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok());
+        // Browsers let any website open a WebSocket with the visitor's cookies, and say which one it is.
+        let trusted = get("origin").is_none_or(|origin| {
+            self.manifest.config.security.allowed_origins.iter().any(|a| a == origin)
+                || origin.split_once("://").is_some_and(|(_, h)| h.eq_ignore_ascii_case(host))
+        });
+        if !trusted {
+            return text(403, "Cross-site request blocked. Add the site to security.allowedOrigins to allow it.");
+        }
+        let (Some(key), Some("13")) = (get("sec-websocket-key"), get("sec-websocket-version")) else {
+            return text(400, "Not a valid WebSocket request");
+        };
+        let accept = derive_accept_key(key.as_bytes());
+        let upgrade = hyper::upgrade::on(&mut request);
+        let (parts, _) = request.into_parts();
+        let head = RequestHead { socket: true, ..self.head(&parts, route, params, host, ip, id, false) };
+        let (head, worker) = match pool.call(head, None, 0).await {
+            Ok(result) => result,
+            Err(error) => {
+                tracing::warn!(?error, route = route.id, id, "WebSocket failed");
+                return status_page(error.status());
+            }
+        };
+        if head.status != 101 {
+            let mut response = text(head.status, "");
+            *response.body_mut() = worker.boxed_unsync();
+            return response;
+        }
+        let closing = self.closing.subscribe();
+        tokio::spawn(async move {
+            let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(10), upgrade).await else { return };
+            let config =
+                WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
+            let socket = WebSocketStream::from_raw_socket(TokioIo::new(stream), Role::Server, Some(config)).await;
+            run_socket(socket, worker, closing).await;
+        });
+        hyper::Response::builder()
+            .status(101)
+            .header(header::CONNECTION, "Upgrade")
+            .header(header::UPGRADE, "websocket")
+            .header(header::SEC_WEBSOCKET_ACCEPT, accept)
+            .body(empty())
+            .unwrap()
+    }
+
     async fn dynamic(
         &self,
         route: &Route,
@@ -511,28 +758,7 @@ impl App {
             return text(413, "Request body too large");
         }
         let has_body = !body.is_end_stream();
-        let forwarded_proto = parts.headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok());
-        let scheme = if config.trust_proxy && forwarded_proto == Some("https") { "https" } else { "http" };
-        let mut headers: Vec<(String, String)> = parts
-            .headers
-            .iter()
-            .filter(|(name, _)| {
-                let name = name.as_str();
-                !is_hop_by_hop(name) && name != "x-real-ip" && (config.trust_proxy || !name.starts_with("x-forwarded-"))
-            })
-            .map(|(name, value)| (name.as_str().to_owned(), to_js(value)))
-            .collect();
-        headers.push(("x-real-ip".into(), ip.to_string()));
-        let head = RequestHead {
-            method: parts.method.to_string(),
-            url: format!("{scheme}://{host}{}", parts.uri.path_and_query().map_or("/", |p| p.as_str())),
-            headers,
-            route_id: route.id.clone(),
-            params,
-            cached: false,
-            has_body,
-            request_id: id.to_owned(),
-        };
+        let head = self.head(&parts, route, params, host, ip, id, has_body);
         let (head, body) = match pool.call(head, has_body.then_some(body), config.body_limit).await {
             Ok(result) => result,
             Err(error) => {

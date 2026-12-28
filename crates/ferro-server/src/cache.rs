@@ -2,22 +2,24 @@
 //!
 //! Tags are version counters. An entry remembers each tag's version from the moment
 //! its render *started*, so data changed during a render can never be cached as fresh.
-use crate::manifest::CachePolicy;
+//! With Redis (see shared.rs), several machines share entries and versions.
+use crate::{manifest::CachePolicy, shared::Shared};
 use bytes::Bytes;
 use futures_util::{
     FutureExt,
-    future::{BoxFuture, Shared},
+    future::{BoxFuture, Shared as SharedFuture},
 };
 use moka::sync::Cache;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     sync::{Arc, Mutex, RwLock},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-type Versions = Vec<(String, u64)>;
-type Pending = Shared<BoxFuture<'static, Result<Arc<Entry>, u16>>>;
+pub type Versions = Vec<(String, u64)>;
+type Pending = SharedFuture<BoxFuture<'static, Result<(Arc<Entry>, Outcome), u16>>>;
 
 /// Responses above this size are served but not stored.
 const MAX_ENTRY: usize = 10 * 1024 * 1024;
@@ -51,10 +53,11 @@ pub struct HtmlCache {
     // shortcut: versions of invalidated tags are kept until restart; prune if apps invalidate millions of distinct tags
     versions: RwLock<HashMap<String, u64>>,
     pending: Mutex<HashMap<String, (Versions, Pending)>>,
+    shared: Option<Shared>,
 }
 
 impl HtmlCache {
-    pub fn new(max_bytes: u64) -> Arc<Self> {
+    pub fn new(max_bytes: u64, shared: Option<Shared>) -> Arc<Self> {
         let entries = Cache::builder()
             .max_capacity(max_bytes)
             .weigher(|k: &String, e: &Arc<Entry>| {
@@ -63,13 +66,58 @@ impl HtmlCache {
                     .unwrap_or(u32::MAX)
             })
             .build();
-        Arc::new(Self { entries, versions: Default::default(), pending: Default::default() })
+        let cache = Arc::new(Self { entries, versions: Default::default(), pending: Default::default(), shared });
+        if cache.shared.is_some() {
+            tokio::spawn(cache.clone().follow());
+        }
+        cache
     }
 
-    pub fn invalidate(&self, tags: impl IntoIterator<Item = String>) {
+    /// Learns once a second what other machines invalidated.
+    async fn follow(self: Arc<Self>) {
+        let Some(shared) = &self.shared else { return };
+        // Starts with everything known, so that nothing can fall between a lookup and the first check.
+        let mut seen = 0;
+        let mut working = true;
+        loop {
+            match shared.news(seen).await {
+                Ok(news) => {
+                    if !working {
+                        tracing::info!("the shared cache works again");
+                    }
+                    working = true;
+                    seen = news.iter().map(|(_, version)| *version).fold(seen, u64::max);
+                    self.learn(&news);
+                }
+                Err(error) => {
+                    if working {
+                        tracing::warn!(%error, "cannot reach the shared cache; this machine uses its own until it is back");
+                    }
+                    working = false;
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    pub async fn invalidate(&self, tags: Vec<String>) {
+        let shared = match &self.shared {
+            Some(shared) => shared.invalidate(&tags).await.ok(),
+            None => None,
+        };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64);
         let mut versions = self.versions.write().unwrap();
         for tag in tags {
-            *versions.entry(tag).or_default() += 1;
+            let version = versions.entry(tag).or_default();
+            *version = (*version).max(shared.unwrap_or_else(|| now.max(*version + 1)));
+        }
+    }
+
+    fn learn(&self, news: &Versions) {
+        let mut versions = self.versions.write().unwrap();
+        for (tag, version) in news.iter().filter(|(_, version)| *version > 0) {
+            let known = versions.entry(tag.clone()).or_default();
+            *known = (*known).max(*version);
         }
     }
 
@@ -83,6 +131,49 @@ impl HtmlCache {
         seen.iter().all(|(t, v)| versions.get(t).copied().unwrap_or(0) == *v)
     }
 
+    /// An entry in this machine's memory that may be used.
+    fn local(&self, key: &str) -> Option<(Arc<Entry>, Outcome)> {
+        let entry = self.entries.get(key)?;
+        if !self.is_current(&entry.versions) {
+            return None;
+        }
+        let age = entry.stored.elapsed();
+        if age < entry.max_age {
+            Some((entry, Outcome::Hit))
+        } else if age < entry.max_age + entry.stale {
+            Some((entry, Outcome::Stale))
+        } else {
+            None
+        }
+    }
+
+    /// A fresh entry another machine saved, and the tag versions to use for a new one.
+    async fn remote(&self, key: &str, tags: &[String]) -> (Option<Arc<Entry>>, Versions) {
+        let Some(shared) = &self.shared else { return (None, self.snapshot(tags)) };
+        let Ok((bytes, versions)) = shared.get(key, tags).await else { return (None, self.snapshot(tags)) };
+        self.learn(&versions);
+        let versions = self.snapshot(tags);
+        let Some(saved) = bytes.and_then(|b| Saved::decode(b.into())) else { return (None, versions) };
+        let age = Duration::from_millis(unix_ms().saturating_sub(saved.head.stored));
+        if saved.head.versions != versions || age.as_secs() >= saved.head.policy.max_age {
+            return (None, versions);
+        }
+        let mut entry = Entry::new(saved.rendered, &saved.head.policy, versions.clone()).await;
+        entry.stored = entry.stored.checked_sub(age).unwrap_or(entry.stored);
+        let entry = Arc::new(entry);
+        self.entries.insert(key.to_owned(), entry.clone());
+        (Some(entry), versions)
+    }
+
+    /// For data: a saved value, and the tag versions that a new value must be saved with.
+    pub async fn find(&self, key: &str, tags: &[String]) -> (Option<(Arc<Entry>, Outcome)>, Versions) {
+        if let Some(found) = self.local(key) {
+            return (Some(found), self.snapshot(tags));
+        }
+        let (entry, versions) = self.remote(key, tags).await;
+        (entry.map(|e| (e, Outcome::Hit)), versions)
+    }
+
     /// Returns a cached response, or runs `render` once however many requests are waiting.
     pub async fn get_or_render<F>(
         self: &Arc<Self>,
@@ -92,27 +183,22 @@ impl HtmlCache {
         render: F,
     ) -> Result<(Arc<Entry>, Outcome), u16>
     where
-        F: FnOnce() -> BoxFuture<'static, Result<Rendered, u16>>,
+        F: FnOnce() -> BoxFuture<'static, Result<Rendered, u16>> + Send + 'static,
     {
-        if let Some(entry) = self.entries.get(&key) {
-            let age = entry.stored.elapsed();
-            if self.is_current(&entry.versions) {
-                if age < entry.max_age {
-                    return Ok((entry, Outcome::Hit));
-                }
-                if age < entry.max_age + entry.stale {
-                    // Refresh in the background; a failed refresh keeps the old entry.
-                    drop(self.start(key, policy, tags, render));
-                    return Ok((entry, Outcome::Stale));
-                }
+        match self.local(&key) {
+            Some((entry, Outcome::Stale)) => {
+                // Refresh in the background; a failed refresh keeps the old entry.
+                drop(self.start(key, policy, tags, render));
+                Ok((entry, Outcome::Stale))
             }
+            Some(found) => Ok(found),
+            None => self.start(key, policy, tags, render).await,
         }
-        self.start(key, policy, tags, render).await.map(|e| (e, Outcome::Miss))
     }
 
     fn start<F>(self: &Arc<Self>, key: String, policy: &CachePolicy, tags: Vec<String>, render: F) -> Pending
     where
-        F: FnOnce() -> BoxFuture<'static, Result<Rendered, u16>>,
+        F: FnOnce() -> BoxFuture<'static, Result<Rendered, u16>> + Send + 'static,
     {
         let mut pending = self.pending.lock().unwrap();
         if let Some((seen, running)) = pending.get(&key) {
@@ -122,13 +208,16 @@ impl HtmlCache {
             }
         }
         let versions = self.snapshot(&tags);
-        let (cache, policy, work) = (self.clone(), policy.clone(), render());
+        let (cache, policy) = (self.clone(), policy.clone());
         let (task_key, seen) = (key.clone(), versions.clone());
         // Spawned so that a disconnecting client cannot cancel a render others wait for.
         let task = tokio::spawn(async move {
-            let result = match work.await {
-                Ok(rendered) => Ok(cache.store(&task_key, &policy, seen.clone(), rendered).await),
-                Err(status) => Err(status),
+            let result = match cache.remote(&task_key, &tags).await {
+                (Some(entry), _) => Ok((entry, Outcome::Hit)),
+                (None, versions) => match render().await {
+                    Ok(rendered) => Ok((cache.store(&task_key, &policy, versions, rendered).await, Outcome::Miss)),
+                    Err(status) => Err(status),
+                },
             };
             let mut pending = cache.pending.lock().unwrap();
             if pending.get(&task_key).is_some_and(|(v, _)| *v == seen) {
@@ -141,7 +230,13 @@ impl HtmlCache {
         shared
     }
 
-    async fn store(&self, key: &str, policy: &CachePolicy, versions: Versions, mut rendered: Rendered) -> Arc<Entry> {
+    pub async fn store(
+        &self,
+        key: &str,
+        policy: &CachePolicy,
+        versions: Versions,
+        mut rendered: Rendered,
+    ) -> Arc<Entry> {
         // This response is shared between visitors, so it must never carry a cookie.
         let before = rendered.headers.len();
         rendered.headers.retain(|(name, _)| !name.eq_ignore_ascii_case("set-cookie"));
@@ -152,6 +247,22 @@ impl HtmlCache {
             .headers
             .iter()
             .any(|(n, v)| n.eq_ignore_ascii_case("cache-control") && (v.contains("no-store") || v.contains("private")));
+        let storable = !private && rendered.status < 500 && rendered.body.len() <= MAX_ENTRY;
+        let entry = Arc::new(Entry::new(rendered, policy, versions).await);
+        // A render that began before an invalidation must not replace a newer one.
+        if storable && self.is_current(&entry.versions) {
+            self.entries.insert(key.to_owned(), entry.clone());
+            if let (Some(shared), true) = (&self.shared, policy.max_age > 0) {
+                // A failure is already reported by `follow`, and only costs another render.
+                let _ = shared.set(key, Saved::encode(&entry.rendered, policy, &entry.versions), policy.max_age).await;
+            }
+        }
+        entry
+    }
+}
+
+impl Entry {
+    async fn new(rendered: Rendered, policy: &CachePolicy, versions: Versions) -> Self {
         let content_type = rendered.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("content-type"));
         let gzip = if rendered.body.len() > 1024 && content_type.is_some_and(|(_, v)| compressible_type(v)) {
             let body = rendered.body.clone();
@@ -161,8 +272,7 @@ impl HtmlCache {
         };
         let mut hash = DefaultHasher::new();
         rendered.body.hash(&mut hash);
-        let storable = !private && rendered.status < 500 && rendered.body.len() <= MAX_ENTRY;
-        let entry = Arc::new(Entry {
+        Self {
             etag: format!("W/\"{:016x}\"", hash.finish()),
             gzip,
             rendered,
@@ -170,13 +280,57 @@ impl HtmlCache {
             max_age: Duration::from_secs(policy.max_age),
             stale: Duration::from_secs(policy.stale_while_revalidate),
             versions,
-        });
-        // A render that began before an invalidation must not replace a newer one.
-        if storable && self.is_current(&entry.versions) {
-            self.entries.insert(key.to_owned(), entry.clone());
         }
-        entry
     }
+}
+
+fn unix_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// An entry as stored in Redis: one line of JSON, then the body.
+struct Saved {
+    head: SavedHead,
+    rendered: Rendered,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedHead {
+    status: u16,
+    headers: Vec<(String, String)>,
+    versions: Versions,
+    policy: CachePolicy,
+    stored: u64,
+}
+
+impl Saved {
+    fn encode(rendered: &Rendered, policy: &CachePolicy, versions: &Versions) -> Vec<u8> {
+        let head = SavedHead {
+            status: rendered.status,
+            headers: rendered.headers.clone(),
+            versions: versions.clone(),
+            policy: policy.clone(),
+            stored: unix_ms(),
+        };
+        let mut out = serde_json::to_vec(&head).expect("plain data");
+        out.push(b'\n');
+        out.extend_from_slice(&rendered.body);
+        out
+    }
+
+    fn decode(bytes: Bytes) -> Option<Self> {
+        let (head, body) = split_line(bytes)?;
+        let head: SavedHead = serde_json::from_slice(&head).ok()?;
+        let rendered = Rendered { status: head.status, headers: head.headers.clone(), body };
+        Some(Self { head, rendered })
+    }
+}
+
+/// Splits "one line of JSON, then raw bytes". JSON never contains a raw line break.
+pub fn split_line(mut bytes: Bytes) -> Option<(Bytes, Bytes)> {
+    let at = bytes.iter().position(|b| *b == b'\n')?;
+    let head = bytes.split_to(at);
+    Some((head, bytes.slice(1..)))
 }
 
 pub fn compressible_type(content_type: &str) -> bool {
@@ -203,7 +357,7 @@ mod tests {
 
     impl Fixture {
         fn new() -> Self {
-            Self { cache: HtmlCache::new(1 << 20), renders: Default::default() }
+            Self { cache: HtmlCache::new(1 << 20, None), renders: Default::default() }
         }
         async fn get(&self, max_age: u64, stale: u64, result: Result<u16, u16>) -> Result<(String, Outcome), u16> {
             let policy = CachePolicy { max_age, stale_while_revalidate: stale, ..Default::default() };
@@ -251,7 +405,7 @@ mod tests {
         let f = Fixture::new();
         let (old, new) = tokio::join!(f.get(60, 60, Ok(200)), async {
             tokio::time::sleep(Duration::from_millis(10)).await;
-            f.cache.invalidate(["posts".to_owned()]);
+            f.cache.invalidate(vec!["posts".to_owned()]).await;
             f.get(60, 60, Ok(200)).await
         });
         assert_eq!(old.unwrap().0, "render 1");

@@ -4,8 +4,9 @@
 //! worker. The HTTP server keeps running and a replacement is started.
 use crate::{
     BoxError,
+    cache::{HtmlCache, Outcome, Rendered, Versions, split_line},
     ipc::{self, Listener, WINDOW, frame},
-    manifest::RuntimeConfig,
+    manifest::{CachePolicy, RuntimeConfig},
 };
 use bytes::Bytes;
 use futures_util::Stream;
@@ -13,7 +14,7 @@ use http_body_util::BodyExt;
 use hyper::body::{Body, Frame};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     pin::Pin,
     process::Stdio,
@@ -46,6 +47,8 @@ pub struct RequestHead {
     /// True when the response will be shared: the request then carries no visitor data.
     pub cached: bool,
     pub has_body: bool,
+    /// True for a WebSocket. Status 101 accepts it.
+    pub socket: bool,
     pub request_id: String,
 }
 
@@ -80,6 +83,26 @@ struct Exchange {
     head: Option<oneshot::Sender<Result<ResponseHead, WorkerError>>>,
     body: mpsc::UnboundedSender<Result<Bytes, BoxError>>,
     upload_credit: Arc<Semaphore>,
+    /// For WebSockets.
+    socket: bool,
+    topics: HashSet<String>,
+    /// Bytes a WebSocket's visitor has not received yet.
+    waiting: Arc<AtomicUsize>,
+}
+
+/// A WebSocket whose visitor reads too slowly is closed at this size.
+const MAX_WAITING: usize = 4 * 1024 * 1024;
+
+impl Exchange {
+    /// Passes a message on to a WebSocket. Too many waiting ones end it, so memory stays limited.
+    fn deliver(&self, message: Bytes) {
+        let before = self.waiting.fetch_add(message.len(), SeqCst);
+        if before > MAX_WAITING {
+            return;
+        }
+        let too_slow = before + message.len() > MAX_WAITING;
+        let _ = self.body.send(if too_slow { Err("the visitor reads too slowly".into()) } else { Ok(message) });
+    }
 }
 
 struct Connection {
@@ -88,6 +111,7 @@ struct Connection {
     exchanges: Mutex<HashMap<u32, Exchange>>,
     next_id: AtomicU32,
     in_flight: AtomicUsize,
+    sockets: AtomicUsize,
     last_pong: Mutex<Instant>,
     rss: AtomicU64,
     closed: AtomicBool,
@@ -118,8 +142,6 @@ impl Connection {
     }
 }
 
-type OnInvalidate = Arc<dyn Fn(Vec<String>) + Send + Sync>;
-
 pub struct Pool {
     config: RuntimeConfig,
     size: usize,
@@ -128,10 +150,11 @@ pub struct Pool {
     dist: PathBuf,
     connections: RwLock<Vec<Arc<Connection>>>,
     slots: Arc<Semaphore>,
+    socket_slots: Arc<Semaphore>,
     waiting: AtomicUsize,
     stopping: AtomicBool,
     pub restarts: AtomicU64,
-    on_invalidate: OnInvalidate,
+    cache: Arc<HtmlCache>,
 }
 
 impl Pool {
@@ -140,7 +163,8 @@ impl Pool {
         node: PathBuf,
         entry: PathBuf,
         dist: PathBuf,
-        on_invalidate: OnInvalidate,
+        cache: Arc<HtmlCache>,
+        max_sockets: usize,
     ) -> Arc<Self> {
         let size = match config.workers {
             0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
@@ -157,7 +181,8 @@ impl Pool {
             waiting: Default::default(),
             stopping: Default::default(),
             restarts: Default::default(),
-            on_invalidate,
+            cache,
+            socket_slots: Arc::new(Semaphore::new(max_sockets)),
         });
         for slot in 0..size {
             tokio::spawn(pool.clone().run_slot(slot));
@@ -210,7 +235,7 @@ impl Pool {
         }
     }
 
-    async fn spawn_worker(&self, slot: usize) -> Result<(Child, Arc<Connection>), BoxError> {
+    async fn spawn_worker(self: &Arc<Self>, slot: usize) -> Result<(Child, Arc<Connection>), BoxError> {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as u64;
         let name = format!("ferro-{}-{}-{nanos:x}", std::process::id(), COUNTER.fetch_add(1, Relaxed));
@@ -218,6 +243,8 @@ impl Pool {
         let heap_mb = (self.config.max_memory_per_worker / (1024 * 1024)).max(64);
         let mut child = Command::new(&self.node)
             .arg(format!("--max-old-space-size={heap_mb}"))
+            // Keeps memory low: Node.js otherwise holds on to up to 48 MB of short-lived objects.
+            .arg("--max-semi-space-size=4")
             .arg("--enable-source-maps")
             .arg(&self.entry)
             .arg(listener.address())
@@ -249,6 +276,7 @@ impl Pool {
             exchanges: Default::default(),
             next_id: Default::default(),
             in_flight: Default::default(),
+            sockets: Default::default(),
             last_pong: Mutex::new(Instant::now()),
             rss: Default::default(),
             closed: Default::default(),
@@ -267,11 +295,11 @@ impl Pool {
                 }
             }
         });
-        let (conn, on_invalidate) = (connection.clone(), self.on_invalidate.clone());
+        let (conn, pool) = (connection.clone(), self.clone());
         tokio::spawn(async move {
             let mut reader = BufReader::with_capacity(64 * 1024, reader);
             while let Ok((kind, id, payload)) = ipc::read_frame(&mut reader).await {
-                receive(&conn, &on_invalidate, kind, id, payload);
+                pool.receive(&conn, kind, id, payload);
             }
             conn.close();
         });
@@ -329,7 +357,10 @@ impl Pool {
         loop {
             let best = {
                 let all = self.connections.read().unwrap();
-                all.iter().filter(|c| !c.closed.load(SeqCst)).min_by_key(|c| c.in_flight.load(Relaxed)).cloned()
+                all.iter()
+                    .filter(|c| !c.closed.load(SeqCst))
+                    .min_by_key(|c| c.in_flight.load(Relaxed) + c.sockets.load(Relaxed))
+                    .cloned()
             };
             match best {
                 Some(connection) => return connection,
@@ -356,6 +387,8 @@ impl Pool {
         body_limit: usize,
     ) -> Result<(ResponseHead, WorkerBody), WorkerError> {
         let permit = match self.slots.clone().try_acquire_owned() {
+            // WebSockets stay open for long, so they must not use up the places for requests.
+            _ if head.socket => self.socket_slots.clone().try_acquire_owned().map_err(|_| WorkerError::Overloaded)?,
             Ok(permit) => permit,
             Err(_) => {
                 let _waiting = Waiting::enter(&self.waiting, self.config.max_pending_requests)?;
@@ -368,15 +401,30 @@ impl Pool {
         let (body_tx, body_rx) = mpsc::unbounded_channel();
         let upload_credit = Arc::new(Semaphore::new(WINDOW));
         let id = connection.next_id.fetch_add(1, Relaxed);
-        connection
-            .exchanges
-            .lock()
-            .unwrap()
-            .insert(id, Exchange { head: Some(head_tx), body: body_tx, upload_credit: upload_credit.clone() });
-        connection.in_flight.fetch_add(1, SeqCst);
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let socket = head.socket;
+        connection.exchanges.lock().unwrap().insert(
+            id,
+            Exchange {
+                head: Some(head_tx),
+                body: body_tx,
+                upload_credit: upload_credit.clone(),
+                socket,
+                topics: Default::default(),
+                waiting: waiting.clone(),
+            },
+        );
+        if socket { &connection.sockets } else { &connection.in_flight }.fetch_add(1, SeqCst);
         // From here on, dropping `response` tells the worker to stop.
-        let mut response =
-            WorkerBody { connection: connection.clone(), id, rx: body_rx, finished: false, _permit: permit };
+        let mut response = WorkerBody {
+            connection: connection.clone(),
+            id,
+            rx: body_rx,
+            finished: false,
+            socket,
+            waiting,
+            _permit: permit,
+        };
         if connection.closed.load(SeqCst) {
             return Err(WorkerError::Crashed);
         }
@@ -440,46 +488,105 @@ async fn upload(
     connection.send(ipc::END, id, &[]);
 }
 
-fn receive(connection: &Connection, on_invalidate: &OnInvalidate, kind: u8, id: u32, payload: Bytes) {
-    match kind {
-        ipc::RESPONSE => {
-            let head = serde_json::from_slice::<ResponseHead>(&payload).map_err(|_| WorkerError::Failed);
-            if let Some(x) = connection.exchanges.lock().unwrap().get_mut(&id) {
-                if let Some(tx) = x.head.take() {
-                    let _ = tx.send(head);
+impl Pool {
+    fn receive(&self, connection: &Arc<Connection>, kind: u8, id: u32, payload: Bytes) {
+        match kind {
+            ipc::RESPONSE => {
+                let head = serde_json::from_slice::<ResponseHead>(&payload).map_err(|_| WorkerError::Failed);
+                if let Some(x) = connection.exchanges.lock().unwrap().get_mut(&id) {
+                    if let Some(tx) = x.head.take() {
+                        let _ = tx.send(head);
+                    }
                 }
             }
-        }
-        ipc::BODY => {
-            if let Some(x) = connection.exchanges.lock().unwrap().get(&id) {
-                let _ = x.body.send(Ok(payload));
+            ipc::BODY => {
+                if let Some(x) = connection.exchanges.lock().unwrap().get(&id) {
+                    if x.socket { x.deliver(payload) } else { drop(x.body.send(Ok(payload))) }
+                }
             }
-        }
-        // Dropping the sender ends the response body.
-        ipc::END => {
-            if let Some(x) = connection.exchanges.lock().unwrap().remove(&id) {
-                x.upload_credit.close();
+            // Dropping the sender ends the response body.
+            ipc::END => {
+                if let Some(x) = connection.exchanges.lock().unwrap().remove(&id) {
+                    x.upload_credit.close();
+                }
             }
-        }
-        ipc::ERROR => connection.fail(id, WorkerError::Failed),
-        ipc::CREDIT => {
-            if let (Some(x), Ok(n)) = (connection.exchanges.lock().unwrap().get(&id), <[u8; 4]>::try_from(&payload[..]))
-            {
-                x.upload_credit.add_permits(u32::from_le_bytes(n) as usize);
+            ipc::ERROR => connection.fail(id, WorkerError::Failed),
+            ipc::CREDIT => {
+                if let (Some(x), Ok(n)) =
+                    (connection.exchanges.lock().unwrap().get(&id), <[u8; 4]>::try_from(&payload[..]))
+                {
+                    x.upload_credit.add_permits(u32::from_le_bytes(n) as usize);
+                }
             }
-        }
-        ipc::PONG => {
-            *connection.last_pong.lock().unwrap() = Instant::now();
-            if let Ok(n) = <[u8; 8]>::try_from(&payload[..]) {
-                connection.rss.store(u64::from_le_bytes(n), Relaxed);
+            ipc::PONG => {
+                *connection.last_pong.lock().unwrap() = Instant::now();
+                if let Ok(n) = <[u8; 8]>::try_from(&payload[..]) {
+                    connection.rss.store(u64::from_le_bytes(n), Relaxed);
+                }
             }
+            ipc::INVALIDATE => {
+                let (cache, connection) = (self.cache.clone(), connection.clone());
+                tokio::spawn(async move {
+                    cache.invalidate(serde_json::from_slice(&payload).unwrap_or_default()).await;
+                    connection.send(ipc::INVALIDATED, id, &[]);
+                });
+            }
+            ipc::CACHE_GET => {
+                let (cache, connection) = (self.cache.clone(), connection.clone());
+                tokio::spawn(async move {
+                    let get: DataKey = serde_json::from_slice(&payload).unwrap_or_default();
+                    let (found, versions) = cache.find(&get.key, &get.tags).await;
+                    let stale = matches!(found, Some((_, Outcome::Stale)));
+                    let head = serde_json::json!({ "found": found.is_some(), "stale": stale, "versions": versions });
+                    let mut answer = head.to_string().into_bytes();
+                    answer.push(b'\n');
+                    if let Some((entry, _)) = found {
+                        answer.extend_from_slice(&entry.rendered.body);
+                    }
+                    connection.send(ipc::CACHE_GET, id, &answer);
+                });
+            }
+            ipc::CACHE_SET => {
+                let cache = self.cache.clone();
+                tokio::spawn(async move {
+                    let Some((head, body)) = split_line(payload) else { return };
+                    let Ok(set) = serde_json::from_slice::<DataKey>(&head) else { return };
+                    let rendered = Rendered { status: 200, headers: vec![], body };
+                    cache.store(&set.key, &set.policy, set.versions, rendered).await;
+                });
+            }
+            ipc::SUBSCRIBE | ipc::UNSUBSCRIBE => {
+                let topic = String::from_utf8_lossy(&payload).into_owned();
+                if let Some(x) = connection.exchanges.lock().unwrap().get_mut(&id) {
+                    if kind == ipc::SUBSCRIBE {
+                        x.topics.insert(topic)
+                    } else {
+                        x.topics.remove(&topic)
+                    };
+                }
+            }
+            ipc::PUBLISH => {
+                let Some(at) = payload.iter().position(|b| *b == 0) else { return };
+                let topic = String::from_utf8_lossy(&payload[..at]);
+                // shortcut: looks at every open socket, index by topic if apps hold tens of thousands
+                for connection in self.connections.read().unwrap().iter() {
+                    for x in connection.exchanges.lock().unwrap().values().filter(|x| x.topics.contains(&*topic)) {
+                        x.deliver(payload.slice(at + 1..));
+                    }
+                }
+            }
+            other => tracing::warn!(kind = other, "unknown frame from a worker"),
         }
-        ipc::INVALIDATE => {
-            on_invalidate(serde_json::from_slice(&payload).unwrap_or_default());
-            connection.send(ipc::INVALIDATED, id, &[]);
-        }
-        other => tracing::warn!(kind = other, "unknown frame from a worker"),
     }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DataKey {
+    key: String,
+    tags: Vec<String>,
+    policy: CachePolicy,
+    versions: Versions,
 }
 
 /// A response body streamed from a worker. Dropping it early cancels the request.
@@ -488,7 +595,33 @@ pub struct WorkerBody {
     id: u32,
     rx: mpsc::UnboundedReceiver<Result<Bytes, BoxError>>,
     finished: bool,
+    socket: bool,
+    waiting: Arc<AtomicUsize>,
     _permit: OwnedSemaphorePermit,
+}
+
+/// The methods a WebSocket uses instead of `Body`.
+impl WorkerBody {
+    /// The next message for the visitor. `None` when the app closed the socket.
+    pub async fn next(&mut self) -> Option<Result<Bytes, BoxError>> {
+        let next = self.rx.recv().await;
+        if let Some(Ok(message)) = &next {
+            self.waiting.fetch_sub(message.len(), SeqCst);
+        }
+        next
+    }
+
+    /// Passes on a visitor's message. Waits while the app is busy with earlier ones.
+    pub async fn push(&self, kind: u8, data: &[u8]) {
+        let credit = self.connection.exchanges.lock().unwrap().get(&self.id).map(|x| x.upload_credit.clone());
+        let Some(credit) = credit else { return };
+        let Ok(permit) = credit.acquire_many(data.len() as u32 + 1).await else { return };
+        permit.forget();
+        let mut message = Vec::with_capacity(data.len() + 1);
+        message.push(kind);
+        message.extend_from_slice(data);
+        self.connection.send(ipc::BODY, self.id, &message);
+    }
 }
 
 impl Body for WorkerBody {
@@ -521,7 +654,7 @@ impl Drop for WorkerBody {
                 self.connection.send(ipc::CANCEL, self.id, &[]);
             }
         }
-        self.connection.in_flight.fetch_sub(1, SeqCst);
+        if self.socket { &self.connection.sockets } else { &self.connection.in_flight }.fetch_sub(1, SeqCst);
     }
 }
 

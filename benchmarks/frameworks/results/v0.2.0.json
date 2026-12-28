@@ -1,0 +1,622 @@
+{
+ "samples": [
+  {
+   "round": 0,
+   "server": "FerroJS, 1 worker",
+   "page": "Static page",
+   "rps": 122012.07,
+   "p50": 0.515,
+   "p99": 1.65,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "FerroJS, 1 worker",
+   "page": "Static page, gzip",
+   "rps": 131324.02,
+   "p50": 0.489,
+   "p99": 0.74,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "FerroJS, 1 worker",
+   "page": "Cached page",
+   "rps": 120406.22,
+   "p50": 0.516,
+   "p99": 1.33,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "FerroJS, 1 worker",
+   "page": "Cached page, gzip",
+   "rps": 127146.74,
+   "p50": 0.505,
+   "p99": 0.786,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "FerroJS, 1 worker",
+   "page": "Dynamic page",
+   "rps": 3127.74,
+   "p50": 19.24,
+   "p99": 48.9,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "Next.js, 1 process",
+   "page": "Static page",
+   "rps": 2590.68,
+   "p50": 22.15,
+   "p99": 445.3,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "Next.js, 1 process",
+   "page": "Static page, gzip",
+   "rps": 1771.61,
+   "p50": 32.9,
+   "p99": 178.66,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "Next.js, 1 process",
+   "page": "Cached page",
+   "rps": 2480.99,
+   "p50": 23.32,
+   "p99": 438.54,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "Next.js, 1 process",
+   "page": "Cached page, gzip",
+   "rps": 1760.05,
+   "p50": 33.43,
+   "p99": 176.19,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "Next.js, 1 process",
+   "page": "Dynamic page",
+   "rps": 324.55,
+   "p50": 181.84,
+   "p99": 1410,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "FerroJS, 2 workers",
+   "page": "Static page",
+   "rps": 125201.25,
+   "p50": 0.508,
+   "p99": 0.99,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "FerroJS, 2 workers",
+   "page": "Static page, gzip",
+   "rps": 132455.57,
+   "p50": 0.483,
+   "p99": 0.788,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "FerroJS, 2 workers",
+   "page": "Cached page",
+   "rps": 116171.27,
+   "p50": 0.545,
+   "p99": 0.8270000000000001,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "FerroJS, 2 workers",
+   "page": "Cached page, gzip",
+   "rps": 122810.22,
+   "p50": 0.518,
+   "p99": 0.781,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "FerroJS, 2 workers",
+   "page": "Dynamic page",
+   "rps": 3241.65,
+   "p50": 17.22,
+   "p99": 55.93,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "Next.js, 2 processes",
+   "page": "Static page",
+   "rps": 2801.55,
+   "p50": 19.46,
+   "p99": 169.15,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "Next.js, 2 processes",
+   "page": "Static page, gzip",
+   "rps": 1793.25,
+   "p50": 33.94,
+   "p99": 97.39,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "Next.js, 2 processes",
+   "page": "Cached page",
+   "rps": 2933.81,
+   "p50": 19.45,
+   "p99": 139.42,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "Next.js, 2 processes",
+   "page": "Cached page, gzip",
+   "rps": 1785.25,
+   "p50": 32.83,
+   "p99": 98.3,
+   "slow": 0
+  },
+  {
+   "round": 0,
+   "server": "Next.js, 2 processes",
+   "page": "Dynamic page",
+   "rps": 373.01,
+   "p50": 159.31,
+   "p99": 715.86,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "Next.js, 1 process",
+   "page": "Static page",
+   "rps": 2570.44,
+   "p50": 22.11,
+   "p99": 448,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "Next.js, 1 process",
+   "page": "Static page, gzip",
+   "rps": 1807.39,
+   "p50": 32.07,
+   "p99": 179.46,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "Next.js, 1 process",
+   "page": "Cached page",
+   "rps": 2584.26,
+   "p50": 22.84,
+   "p99": 421.69,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "Next.js, 1 process",
+   "page": "Cached page, gzip",
+   "rps": 1912.7,
+   "p50": 30.8,
+   "p99": 137.31,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "Next.js, 1 process",
+   "page": "Dynamic page",
+   "rps": 333.14,
+   "p50": 179.73,
+   "p99": 1280,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "FerroJS, 2 workers",
+   "page": "Static page",
+   "rps": 135167.35,
+   "p50": 0.47000000000000003,
+   "p99": 0.87,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "FerroJS, 2 workers",
+   "page": "Static page, gzip",
+   "rps": 142187.54,
+   "p50": 0.446,
+   "p99": 0.674,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "FerroJS, 2 workers",
+   "page": "Cached page",
+   "rps": 126080.88,
+   "p50": 0.508,
+   "p99": 0.76,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "FerroJS, 2 workers",
+   "page": "Cached page, gzip",
+   "rps": 132664.21,
+   "p50": 0.484,
+   "p99": 0.721,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "FerroJS, 2 workers",
+   "page": "Dynamic page",
+   "rps": 3431.51,
+   "p50": 16.34,
+   "p99": 45.81,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "Next.js, 2 processes",
+   "page": "Static page",
+   "rps": 2841.43,
+   "p50": 19.99,
+   "p99": 155.9,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "Next.js, 2 processes",
+   "page": "Static page, gzip",
+   "rps": 1753.75,
+   "p50": 33.81,
+   "p99": 106.57,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "Next.js, 2 processes",
+   "page": "Cached page",
+   "rps": 2910.43,
+   "p50": 19.46,
+   "p99": 125.64,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "Next.js, 2 processes",
+   "page": "Cached page, gzip",
+   "rps": 1714.37,
+   "p50": 34.28,
+   "p99": 98.87,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "Next.js, 2 processes",
+   "page": "Dynamic page",
+   "rps": 368.56,
+   "p50": 159.5,
+   "p99": 671.28,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "FerroJS, 1 worker",
+   "page": "Static page",
+   "rps": 134579.98,
+   "p50": 0.47300000000000003,
+   "p99": 0.74,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "FerroJS, 1 worker",
+   "page": "Static page, gzip",
+   "rps": 140794.08,
+   "p50": 0.455,
+   "p99": 0.707,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "FerroJS, 1 worker",
+   "page": "Cached page",
+   "rps": 123590.98,
+   "p50": 0.517,
+   "p99": 0.795,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "FerroJS, 1 worker",
+   "page": "Cached page, gzip",
+   "rps": 132536.41,
+   "p50": 0.483,
+   "p99": 0.725,
+   "slow": 0
+  },
+  {
+   "round": 1,
+   "server": "FerroJS, 1 worker",
+   "page": "Dynamic page",
+   "rps": 2994.75,
+   "p50": 19.29,
+   "p99": 49.81,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "FerroJS, 2 workers",
+   "page": "Static page",
+   "rps": 133488.94,
+   "p50": 0.47600000000000003,
+   "p99": 0.88,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "FerroJS, 2 workers",
+   "page": "Static page, gzip",
+   "rps": 141791.02,
+   "p50": 0.451,
+   "p99": 0.736,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "FerroJS, 2 workers",
+   "page": "Cached page",
+   "rps": 124024.83,
+   "p50": 0.518,
+   "p99": 0.775,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "FerroJS, 2 workers",
+   "page": "Cached page, gzip",
+   "rps": 130883.58,
+   "p50": 0.491,
+   "p99": 0.733,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "FerroJS, 2 workers",
+   "page": "Dynamic page",
+   "rps": 3295.33,
+   "p50": 16.79,
+   "p99": 51.85,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "Next.js, 2 processes",
+   "page": "Static page",
+   "rps": 2771.89,
+   "p50": 19.46,
+   "p99": 138.56,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "Next.js, 2 processes",
+   "page": "Static page, gzip",
+   "rps": 1755.02,
+   "p50": 33.39,
+   "p99": 109.46,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "Next.js, 2 processes",
+   "page": "Cached page",
+   "rps": 2849.96,
+   "p50": 20.73,
+   "p99": 166.77,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "Next.js, 2 processes",
+   "page": "Cached page, gzip",
+   "rps": 1537.17,
+   "p50": 36.37,
+   "p99": 136.64,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "Next.js, 2 processes",
+   "page": "Dynamic page",
+   "rps": 367.63,
+   "p50": 161.13,
+   "p99": 654.93,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "FerroJS, 1 worker",
+   "page": "Static page",
+   "rps": 131754.46,
+   "p50": 0.482,
+   "p99": 0.8200000000000001,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "FerroJS, 1 worker",
+   "page": "Static page, gzip",
+   "rps": 139127.58,
+   "p50": 0.459,
+   "p99": 0.705,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "FerroJS, 1 worker",
+   "page": "Cached page",
+   "rps": 120999.72,
+   "p50": 0.522,
+   "p99": 0.99,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "FerroJS, 1 worker",
+   "page": "Cached page, gzip",
+   "rps": 128524.61,
+   "p50": 0.493,
+   "p99": 0.746,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "FerroJS, 1 worker",
+   "page": "Dynamic page",
+   "rps": 3143.2,
+   "p50": 18.65,
+   "p99": 47.02,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "Next.js, 1 process",
+   "page": "Static page",
+   "rps": 2584.09,
+   "p50": 21.9,
+   "p99": 451.64,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "Next.js, 1 process",
+   "page": "Static page, gzip",
+   "rps": 1830.51,
+   "p50": 31.61,
+   "p99": 213.49,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "Next.js, 1 process",
+   "page": "Cached page",
+   "rps": 2558.19,
+   "p50": 22.89,
+   "p99": 441.2,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "Next.js, 1 process",
+   "page": "Cached page, gzip",
+   "rps": 1837.99,
+   "p50": 31.84,
+   "p99": 176.18,
+   "slow": 0
+  },
+  {
+   "round": 2,
+   "server": "Next.js, 1 process",
+   "page": "Dynamic page",
+   "rps": 348.88,
+   "p50": 174.17,
+   "p99": 1130,
+   "slow": 0
+  }
+ ],
+ "extra": {
+  "FerroJS, 1 worker": {
+   "start": [
+    271.00818999999865,
+    221.2601540000178,
+    237.14898100000573
+   ],
+   "idle": [
+    94.26953125,
+    95.6318359375,
+    95.380859375
+   ],
+   "busy": [
+    265.2373046875,
+    267.56640625,
+    268.6328125
+   ],
+   "js": 67.3017578125,
+   "html": 1.42578125
+  },
+  "Next.js, 1 process": {
+   "start": [
+    374.07905899999605,
+    362.2235750000109,
+    353.67639300005976
+   ],
+   "idle": [
+    73.7978515625,
+    75.4453125,
+    73.3408203125
+   ],
+   "busy": [
+    494.5751953125,
+    487.86328125,
+    478.32421875
+   ],
+   "js": 133.7724609375,
+   "html": 4.60546875
+  },
+  "FerroJS, 2 workers": {
+   "start": [
+    248.91277300000365,
+    242.48218300001463,
+    279.1570560000255
+   ],
+   "idle": [
+    111.7744140625,
+    111.453125,
+    115.5400390625
+   ],
+   "busy": [
+    443.8896484375,
+    441.041015625,
+    442.412109375
+   ],
+   "js": 67.3017578125,
+   "html": 1.42578125
+  },
+  "Next.js, 2 processes": {
+   "start": [
+    537.7342579999822,
+    527.6243760000216,
+    546.0468709999695
+   ],
+   "idle": [
+    136.27734375,
+    136.9384765625,
+    137.0166015625
+   ],
+   "busy": [
+    807.369140625,
+    802.66796875,
+    814.1220703125
+   ],
+   "js": 133.7724609375,
+   "html": 4.60546875
+  }
+ }
+}

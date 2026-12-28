@@ -131,10 +131,11 @@ function findFile(dir, name) {
   }
 }
 
-/** Reads app/ and returns { routes, root } where every file path is absolute with forward slashes. */
+/** Reads app/ and returns { routes, root, sockets } where every file path is absolute with forward slashes. */
 export function scanRoutes(appDir) {
   const norm = (file) => file?.replaceAll("\\", "/");
   const routes = [];
+  const sockets = [];
   const visit = (dir, urlParts, inherited) => {
     const own = {
       layouts: [...inherited.layouts],
@@ -156,6 +157,8 @@ export function scanRoutes(appDir) {
     if (handler) {
       throw new Error(`${handler}\nFerroJS has no API routes since version 0.2. Call your API, Firebase or Supabase directly:\nhttps://github.com/Ibeneme/ferro/blob/main/docs/data.md`);
     }
+    const socket = norm(findFile(dir, "socket"));
+    if (socket) sockets.push({ id, segments: parseRoute(id), file: socket });
     if (page) routes.push({ id, segments: parseRoute(id), file: page, ...own });
     for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       // Folders starting with "_" are private and never become URLs.
@@ -169,5 +172,6 @@ export function scanRoutes(appDir) {
   const root = visit(appDir, [], { layouts: [], middleware: [] });
   const sorted = sortRoutes(routes);
   checkConflicts(sorted);
-  return { routes: sorted, root };
+  checkConflicts(sockets);
+  return { routes: sorted, root, sockets: sortRoutes(sockets) };
 }

@@ -1,11 +1,12 @@
 # Data, APIs, Firebase and Supabase
 
-FerroJS has no API routes of its own. Your app talks **directly** to your API, Firebase, Supabase or any other service. There are two places to do it:
+Your app talks **directly** to your API, Firebase, Supabase or any other service. You do not write API routes. There are three places to do it:
 
 | Where | Use it for | How |
 |---|---|---|
 | On the server, before the page is shown | Things visitors and Google should see at once | `load` |
 | In the browser, after the page is shown | Clicks, forms, live changes, logged-in users | a `"use client"` component |
+| On the server, after a click or a form | Saving things, logins, secret keys | a `"use server"` function |
 
 ## On the server: `load`
 
@@ -97,6 +98,110 @@ export function UserSearch() {
 
 The API must allow calls from your website. This is called CORS, and it is a setting of the API. If the API cannot do that, call it in `load` instead, where CORS does not apply.
 
+## On the server, after a click: server functions
+
+Put `"use server"` on the first line of a file. Its functions always run on the server, but you can use them anywhere:
+
+```ts
+// lib/guestbook.ts
+"use server";
+
+import { revalidatePath } from "ferrojs";
+
+const names: string[] = []; // Use your database here.
+
+export async function sign(form: FormData) {
+  const name = String(form.get("name") ?? "").trim();
+  if (!name || name.length > 50) return;
+  names.push(name);
+  await revalidatePath("/guestbook");
+}
+
+export async function countNames() {
+  return names.length;
+}
+```
+
+**In a form.** This works even before any JavaScript has loaded. Afterwards the page is shown again:
+
+```tsx
+// app/guestbook/page.tsx
+import { countNames, sign } from "@/lib/guestbook";
+import { GuestCount } from "@/components/GuestCount";
+
+export const render = "dynamic";
+export const load = async () => ({ count: await countNames() });
+
+export default function GuestbookPage({ data }: { data: { count: number } }) {
+  return (
+    <form action={sign}>
+      <label>
+        Your name <input name="name" required maxLength={50} />
+      </label>
+      <button>Sign</button>
+      <p>{data.count} people signed.</p>
+      <GuestCount />
+    </form>
+  );
+}
+```
+
+**From a button**, like a normal function:
+
+```tsx
+// components/GuestCount.tsx
+"use client";
+
+import { useState } from "react";
+import { countNames } from "@/lib/guestbook";
+
+export function GuestCount() {
+  const [count, setCount] = useState<number>();
+  return (
+    <button type="button" onClick={async () => setCount(await countNames())}>
+      {count === undefined ? "Count again" : `${count} now`}
+    </button>
+  );
+}
+```
+
+React's `useActionState` works too.
+
+### Keep server functions safe
+
+**Every function in a `"use server"` file is a public address.** Anyone can call it with any values, not only through your page. So each function must check, by itself:
+
+- **who is calling.** Middleware does not run for server functions.
+- **the values.** TypeScript does not check what a stranger sends.
+
+```ts
+// lib/account.ts
+"use server";
+
+import { getCookies, getRequest, redirect, setCookie } from "ferrojs";
+
+const sessions = new Map<string, string>(); // Use your database here.
+
+export async function changeName(name: string) {
+  const user = sessions.get(getCookies(getRequest()).session ?? "");
+  if (!user) redirect("/");
+  if (typeof name !== "string" || name.length > 50) return { error: "Please use a shorter name." };
+  return { saved: `${user} is now ${name}` };
+}
+
+export async function signOut() {
+  sessions.delete(getCookies(getRequest()).session ?? "");
+  setCookie("session", "", { maxAge: 0 });
+  redirect("/");
+}
+```
+
+Good to know:
+
+- Other websites cannot call them from a visitor's browser.
+- When a function fails, the visitor sees only an error number. The details are in your log. To show a message, `return` it.
+- Values travel as plain data: text, numbers, lists and objects. Send files in a `FormData`. The limit is `server.bodyLimit`, 1 MB at first.
+
 ## In the browser: with a state library
 
 Any React state library works. [Zustand](https://zustand.docs.pmnd.rs) is small. Interactive components that import the same store share its data, even in different places on the page:
@@ -185,7 +290,7 @@ export function Todos() {
 Start a new app with Supabase ready to use:
 
 ```bash
-npx https://github.com/Ibeneme/ferro/releases/download/v0.2.0/create-ferrojs-0.2.0.tgz my-app --supabase
+npx https://github.com/Ibeneme/ferro/releases/download/v0.3.0/create-ferrojs-0.3.0.tgz my-app --supabase
 ```
 
 Open `/notes` in your app. It shows the steps: create a project, run `notes.sql`, and copy two values into `.env`.
@@ -206,7 +311,7 @@ The same file works in `load` and in the browser. Logins, live updates and file 
 ## Firebase
 
 ```bash
-npx https://github.com/Ibeneme/ferro/releases/download/v0.2.0/create-ferrojs-0.2.0.tgz my-app --firebase
+npx https://github.com/Ibeneme/ferro/releases/download/v0.3.0/create-ferrojs-0.3.0.tgz my-app --firebase
 ```
 
 Open `/notes` and follow the steps there.
@@ -251,7 +356,7 @@ FERRO_PUBLIC_API_URL=https://api.example.com
 
 The build stops if an interactive component reads `process.env`. Name files with secret code `something.server.ts`; the build stops if one is about to be sent to the browser. Public values are fixed when you run `build`; others are read when the server starts.
 
-`load` can only read. To **do** something with a secret key, such as taking a payment, you need a small server function outside FerroJS: a [Supabase Edge Function](https://supabase.com/docs/guides/functions), a [Firebase Cloud Function](https://firebase.google.com/docs/functions), or your own API.
+To **do** something with a secret key, such as taking a payment, use a server function.
 
 ## Show the page before slow data is ready
 
@@ -325,4 +430,4 @@ export default function MembersPage() {
 
 This needs a login service that uses cookies. With Supabase or Firebase logins in the browser, protect the **data** with rules instead.
 
-Next: [SEO](seo.md)
+Next: [Chat and live updates](live-updates.md)

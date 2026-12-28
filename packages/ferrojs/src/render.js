@@ -2,6 +2,7 @@
 import { createElement as h, Fragment, Suspense } from "react";
 import { renderToPipeableStream, renderToStaticMarkup } from "react-dom/server";
 import { PassThrough, Readable } from "node:stream";
+import { ACTIONS, runAction } from "./action.js";
 import { NotFoundError, RedirectError } from "./index.js";
 import { RenderContext } from "./context.js";
 import { mergeMetadata, metadataElements, resolveMetadata } from "./metadata.js";
@@ -70,7 +71,7 @@ const importAll = async (route) => {
 };
 
 /**
- * @param app      the generated route table: { routes, root }
+ * @param app      the generated route table: { routes, root, sockets }
  * @param assets   { runtime, island(id), css(file) }
  * @param options  { dev, devHead, navigation, site, prerendered(pathname) }
  */
@@ -84,12 +85,16 @@ export function createHandler(app, assets, options = {}) {
 
   /** Loads every file now, so that broken imports show up at startup and first requests are fast. */
   async function preload() {
+    for (const socket of app.sockets) {
+      if (typeof (await socket.load()).default !== "object") throw new Error(`${socket.file} must have: export default defineSocket({ ... })`);
+    }
     const entries = await Promise.all(app.routes.map(async (route) => [route, await load(route)]));
     return entries.map(([route, modules]) => ({ route, modules, ...routeSettings(route, modules) }));
   }
 
   /** Returns { status, headers, body } where body is a string, a web stream or { pipe(writable), tail() }. */
   async function handle({ routeId, params, request, cached = false, requestId = "dev" }) {
+    if (routeId === ACTIONS) return runAction(request, requestId, options.dev);
     const route = routes.get(routeId);
     const modules = await load(route);
     const { mode } = routeSettings(route, modules);

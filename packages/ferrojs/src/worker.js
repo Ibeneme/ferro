@@ -8,12 +8,15 @@ import { Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { createHandler } from "./render.js";
 import { builtAssets } from "./assets.js";
+import { checkTopic, encode, openSocket } from "./socket.js";
 
-const PROTOCOL = 1;
+const PROTOCOL = 2;
 const WINDOW = 256 * 1024;
 const MAX_CHUNK = 64 * 1024;
 const REQUEST = 1, RESPONSE = 2, BODY = 3, END = 4, CREDIT = 5, CANCEL = 6, ERROR = 7;
 const PING = 8, PONG = 9, INVALIDATE = 10, INVALIDATED = 11, READY = 12;
+const CACHE_GET = 13, CACHE_SET = 14, SUBSCRIBE = 15, UNSUBSCRIBE = 16, PUBLISH = 17;
+const MAX_SAVED = 10 * 1024 * 1024;
 
 const [address, dist] = process.argv.slice(2);
 // Ctrl+C reaches the whole process group. The server decides when workers stop, by closing the socket.
@@ -23,6 +26,7 @@ process.on("unhandledRejection", (error) => console.error("Unhandled promise rej
 
 const manifest = JSON.parse(readFileSync(path.join(dist, "manifest.json"), "utf8"));
 const app = (await import(pathToFileURL(path.join(dist, "server/entry.js")).href)).default;
+const sockets = new Map(app.sockets.map((s) => [s.id, s]));
 const handler = createHandler(app, builtAssets(dist), {
   navigation: manifest.navigation,
   site: manifest.site,
@@ -38,10 +42,11 @@ await new Promise((resolve, reject) => socket.once("connect", resolve).once("err
 socket.on("error", () => process.exit(1));
 socket.on("close", () => process.exit(0));
 
-/** stream id -> { abort, sink?, body? } */
+/** stream id -> { abort, sink?, body?, socket? } */
 const active = new Map();
-const invalidations = new Map();
-let nextInvalidation = 0;
+/** Questions to the server that have no answer yet. */
+const waiting = new Map();
+let nextQuestion = 0;
 let corked = false;
 
 function send(kind, id, payload = "") {
@@ -62,12 +67,32 @@ function send(kind, id, payload = "") {
   if (payload.length) socket.write(payload);
 }
 
-globalThis.__ferroInvalidate = (tags) =>
+const ask = (kind, payload) =>
   new Promise((resolve) => {
-    const id = nextInvalidation++;
-    invalidations.set(id, resolve);
-    send(INVALIDATE, id, JSON.stringify(tags));
+    const id = nextQuestion++ >>> 0;
+    waiting.set(id, resolve);
+    send(kind, id, JSON.stringify(payload));
   });
+const answered = (id, payload) => {
+  waiting.get(id)?.(payload);
+  waiting.delete(id);
+};
+
+globalThis.__ferroInvalidate = (tags) => ask(INVALIDATE, tags);
+globalThis.__ferroCache = {
+  async get(question) {
+    const answer = (await ask(CACHE_GET, question)).toString();
+    const end = answer.indexOf("\n");
+    return { ...JSON.parse(answer.slice(0, end)), body: answer.slice(end + 1) };
+  },
+  set(head, json) {
+    if (Buffer.byteLength(json) <= MAX_SAVED) send(CACHE_SET, 0, Buffer.from(`${JSON.stringify(head)}\n${json}`));
+  },
+};
+globalThis.__ferroPublish = (topic, data) => {
+  const [kind, bytes] = encode(data);
+  send(PUBLISH, 0, Buffer.concat([Buffer.from(`${checkTopic(topic)}\0`), Buffer.of(kind), bytes]));
+};
 
 /** Sends a body without exceeding what the server said it can take. */
 class Sink extends Writable {
@@ -138,6 +163,62 @@ function requestBody(id) {
   return { stream, push };
 }
 
+async function connectSocket(id, head) {
+  const controller = new AbortController();
+  let app;
+  let isClosed = false;
+  let last = Promise.resolve();
+  const entry = {
+    abort() {
+      if (isClosed) return;
+      isClosed = true;
+      active.delete(id);
+      controller.abort();
+      last = last.then(() => app?.closed());
+    },
+    // One message at a time. The credit lets the server send more when this one is done.
+    socket(message) {
+      last = last.then(async () => {
+        await app.message(message[0], message.subarray(1));
+        const credit = Buffer.allocUnsafe(4);
+        credit.writeUInt32LE(message.length);
+        if (!isClosed) send(CREDIT, id, credit);
+      });
+    },
+  };
+  active.set(id, entry);
+  const tell = (kind, payload) => void (isClosed || send(kind, id, payload));
+  const transport = {
+    send: (kind, bytes) => tell(BODY, Buffer.concat([Buffer.of(kind), bytes])),
+    subscribe: (topic) => tell(SUBSCRIBE, topic),
+    unsubscribe: (topic) => tell(UNSUBSCRIBE, topic),
+    close() {
+      tell(END);
+      entry.abort();
+    },
+  };
+  try {
+    const request = new Request(head.url, { headers: head.headers, signal: controller.signal });
+    const route = sockets.get(head.routeId);
+    const result = await openSocket(route, { request, params: head.params, transport });
+    if (result.refused) {
+      if (!active.delete(id)) return;
+      const { status, headers } = result.refused;
+      send(RESPONSE, id, JSON.stringify({ status, headers: [...headers] }));
+      send(BODY, id, Buffer.from(await result.refused.arrayBuffer()));
+      return send(END, id);
+    }
+    app = result;
+    // The visitor may have left while open() was running.
+    if (isClosed) return void app.closed();
+    send(RESPONSE, id, JSON.stringify({ status: 101, headers: [] }));
+  } catch (error) {
+    if (!active.delete(id)) return;
+    console.error(`[${head.requestId}] ${head.routeId} (WebSocket):`, error);
+    send(ERROR, id);
+  }
+}
+
 async function respond(id, head) {
   const controller = new AbortController();
   const entry = { abort: () => controller.abort() };
@@ -179,10 +260,13 @@ async function respond(id, head) {
 function receive(kind, id, payload) {
   const entry = active.get(id);
   switch (kind) {
-    case REQUEST:
-      return void respond(id, JSON.parse(payload.toString()));
+    case REQUEST: {
+      const head = JSON.parse(payload.toString());
+      return void (head.socket ? connectSocket : respond)(id, head);
+    }
     case BODY:
       // Copied, because the app may keep it after the read buffer is reused.
+      if (entry?.socket) return entry.socket(Buffer.from(payload));
       return entry?.body?.push(new Uint8Array(payload));
     case END:
       return entry?.body?.push(null);
@@ -194,8 +278,9 @@ function receive(kind, id, payload) {
       entry?.sink?.destroy();
       return;
     case INVALIDATED:
-      invalidations.get(id)?.();
-      return void invalidations.delete(id);
+      return answered(id);
+    case CACHE_GET:
+      return answered(id, Buffer.from(payload));
     case PING: {
       const rss = Buffer.allocUnsafe(8);
       rss.writeBigUInt64LE(BigInt(process.memoryUsage.rss()));

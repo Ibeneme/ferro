@@ -23,6 +23,8 @@ jobs:
             target
           key: cargo-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
       - run: npm ci
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y redis-server
       - run: cargo build --release --locked
       - run: cargo test --release --locked
       - run: node --test tests/unit.test.mjs tests/build-errors.test.mjs tests/docs.test.mjs
@@ -30,6 +32,8 @@ jobs:
         run: node --test tests/production.test.mjs
       - if: ${{ !cancelled() }}
         run: node --test tests/dev.test.mjs
+      - if: ${{ !cancelled() }}
+        run: node --test tests/features.test.mjs
       - if: ${{ !cancelled() }}
         run: node scripts/pack.mjs --local
       - run: node tests/smoke.mjs release/create-ferrojs-*.tgz release/ferrojs-*.tgz

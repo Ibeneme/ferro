@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { build, mergeConfig } from "vite";
+import { hasActions } from "./action.js";
 import { builtAssets } from "./assets.js";
 import { loadConfig, parseSize, serverConfig } from "./config.js";
 import { staticPaths } from "./dev.js";
@@ -20,7 +21,7 @@ import { matchRoute, splitPath } from "./routes.js";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const brotli = promisify(zlib.brotliCompress);
 const gzip = promisify(zlib.gzip);
-const MANIFEST_VERSION = 1;
+const MANIFEST_VERSION = 2;
 const ASSETS = "_ferro/assets";
 /** Stylesheets up to this many bytes go into the HTML instead of a separate file. */
 const INLINE_CSS = 20 * 1024;
@@ -34,6 +35,17 @@ const TYPES = {
   mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", pdf: "application/pdf", wasm: "application/wasm", zip: "application/zip",
 };
 const isText = (type) => /^text\/|json|xml|javascript|wasm/.test(type);
+
+/** Preact does React's job in the browser with a fraction of the code. The server always uses React. */
+const preactAlias = () => {
+  const at = (name) => fileURLToPath(import.meta.resolve(name));
+  return [
+    [/^react$/, "preact/compat"],
+    [/^react-dom$/, "preact/compat"],
+    [/^react-dom\/client$/, "preact/compat/client"],
+    [/^react\/jsx-(dev-)?runtime$/, "preact/jsx-runtime"],
+  ].map(([find, name]) => ({ find, replacement: at(name) }));
+};
 
 const kb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;
 
@@ -97,6 +109,7 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
   if (Object.keys(input).length) {
     const result = await build(
       mergeConfig(base(), {
+        resolve: config.browser === "preact" ? { alias: preactAlias() } : {},
         build: {
           outDir: path.join(dist, "client"), assetsDir: ASSETS, copyPublicDir: false, modulePreload: false,
           rolldownOptions: { input, preserveEntrySignatures: "strict" },
@@ -290,12 +303,17 @@ export async function buildApp(rootDir, { log = console.log } = {}) {
   for (const [id, type, size] of rows) log(`  ${id.padEnd(width)}  ${type.padEnd(24)}  ${size}`);
   if (overBudget.length) throw new Error(`Speed budget exceeded:\n  ${overBudget.join("\n  ")}`);
 
+  const serverFiles = (await listFiles(path.join(dist, "server"))).filter((f) => /\.js(on)?$/.test(f));
   const manifest = {
     version: MANIFEST_VERSION,
+    // Machines that run the same code share cached pages, so this must change with the code.
+    build: createHash("sha256").update((await Promise.all(serverFiles.map((f) => readFile(path.join(dist, "server", f))))).join("")).digest("hex").slice(0, 16),
     navigation: config.navigation ?? {},
     site: config.site,
     config: server,
     routes: routes.map(({ route, mode, cache }) => ({ id: route.id, segments: route.segments, mode, middleware: route.middleware.length > 0, cache })),
+    sockets: app.sockets.map(({ id, segments }) => ({ id, segments, mode: "dynamic", middleware: false })),
+    actions: hasActions(),
     notFound,
     pages: sortKeys(pages),
     assets: sortKeys(files),

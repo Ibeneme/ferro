@@ -297,6 +297,15 @@ test("forms from other websites are blocked", async () => {
   assert.equal((await post({})).status, 200);
 });
 
+test("starting needs .env but not the config file, whose build tools may be gone", async () => {
+  const deployed = await start(dir, {}, "deployed", { "ferrojs.config.js": 'import "a-build-tool-that-was-removed"; export default {};' });
+  try {
+    assert.equal((await deployed.get("/")).status, 200);
+  } finally {
+    await deployed.stop();
+  }
+});
+
 test("a visitor who leaves stops the work", async () => {
   // One worker, because the counter lives in its memory.
   const single = await start(dir, { runtime: { workers: 1 } }, "cancel");

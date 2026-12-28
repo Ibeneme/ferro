@@ -3,7 +3,7 @@
 **Ship less, feel instant.** Build websites with ordinary React and TypeScript, served by an engine written in Rust.
 
 ```bash
-npx https://github.com/Ibeneme/ferro/releases/download/v0.2.0/create-ferrojs-0.2.0.tgz my-app
+npx https://github.com/Ibeneme/ferro/releases/download/v0.3.0/create-ferrojs-0.3.0.tgz my-app
 ```
 
 Add `--supabase` or `--firebase` to start with one of them set up.
@@ -16,7 +16,7 @@ npm run dev
 
 Open <http://localhost:3000>. You need Node.js 22.12 or newer. You do not need Rust.
 
-> **Version 0.2 is an early release.** It is well tested automatically, but has not run real production sites yet. See [what is missing](docs/limitations.md).
+> **Version 0.3 is an early release.** It is well tested automatically, but has not run real production sites yet. See [what is missing](docs/limitations.md).
 
 ## What a page looks like
 
@@ -46,9 +46,13 @@ export default function ProductPage({ data }: PageProps<typeof load>) {
 - **Folders become pages**, with layouts, loading and error pages, and middleware
 - **Tailwind CSS, set up from the start**, plus normal CSS and CSS Modules
 - **SEO built in**: sitemap, canonical links, sharing previews, and a check for mistakes in every build
+- **Pictures made small automatically**, in the size each screen needs
+- **Server functions** you call like normal functions, also from forms without JavaScript
+- **WebSockets** for chat and live updates
 - **Firebase, Supabase or your own API**, called directly
 - **No JavaScript by default.** Only components marked `"use client"` are sent to the browser
 - **Finished pages served by Rust**, from memory, without running JavaScript
+- **Saved pages and data**, shared between servers with Redis if you have more than one
 - **A site that stays up** when a page crashes, freezes or leaks memory
 - **Streaming**, so visitors see the page before slow data is ready
 
@@ -58,7 +62,7 @@ Start with [Getting started](docs/getting-started.md), or see [all pages](docs/R
 
 ## Is it faster than Next.js?
 
-It depends on the page. Read the [benchmarks](benchmarks/README.md), which show the numbers, how they were measured, and where FerroJS does not win.
+In our test, one server handled about 50 times as many requests for finished pages, and about 9 times as many for pages made for each visitor. That is about server capacity, not about how fast a page opens for one visitor. Read the [benchmarks](benchmarks/README.md) for all numbers, how they were measured, and where FerroJS does not win.
 
 ## The name
 
