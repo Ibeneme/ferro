@@ -417,3 +417,10 @@ test("stopping lets running requests finish and leaves no processes behind", { s
   await sleep(300);
   assert.throws(() => process.kill(pid, 0));
 });
+
+test("pages start with the doctype, whether or not they wait for something", async () => {
+  for (const path of ["/", "/dynamic", "/stream", "/isr/1", "/nothing-here"]) {
+    // Twice, because the server remembers which pages need a stream.
+    for (let i = 0; i < 2; i++) assert.match(await app.text(path), /^<!DOCTYPE html><html/, path);
+  }
+});

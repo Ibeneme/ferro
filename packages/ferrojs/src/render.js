@@ -1,6 +1,6 @@
 // Runs one request against the app. Shared by the dev server, the build and production workers.
 import { createElement as h, Fragment, Suspense } from "react";
-import { renderToPipeableStream, renderToStaticMarkup } from "react-dom/server";
+import { renderToPipeableStream, renderToStaticMarkup, renderToString } from "react-dom/server";
 import { createHash, randomBytes } from "node:crypto";
 import { PassThrough, Readable } from "node:stream";
 import { ACTIONS, runAction } from "./action.js";
@@ -80,6 +80,8 @@ const importAll = async (route) => {
 export function createHandler(app, assets, options = {}) {
   const routes = new Map(app.routes.map((r) => [r.id, r]));
   const loaded = new Map();
+  /** Pages that waited for something while rendering, so they need a stream. */
+  const waits = new Set();
   const load = (route) => {
     if (!loaded.has(route)) loaded.set(route, importAll(route));
     return loaded.get(route);
@@ -217,14 +219,6 @@ export function createHandler(app, assets, options = {}) {
 
   function renderDocument({ route, modules, content, metadata, files, params, request, requestId, complete, status, layoutData }) {
     const nonce = options.policy && randomBytes(16).toString("base64");
-    const page = {
-      assets,
-      nonce,
-      islands: {},
-      started: {},
-      preloaded: new Set(),
-      pathname: new URL(request.url).pathname,
-    };
     const styles = [...new Set(files.flatMap((f) => assets.css(f)))];
     const url = new URL(request.url);
     // Only an incremental page is known to change with its (declared) query.
@@ -280,16 +274,34 @@ export function createHandler(app, assets, options = {}) {
 
     tree = h(Fragment, null, head, tree);
 
+    const inPage = () => h(RenderContext, { value: { assets, nonce, islands: {}, started: {}, preloaded: new Set(), pathname: url.pathname } }, tree);
+    const policy = nonce && [POLICY_HEADER, allowScripts(options.policy, [`'nonce-${nonce}'`])];
+    const finish = (body) => {
+      const result = { status, meta, headers: policy ? [HTML, policy] : [HTML], body };
+      return nonce && complete ? listScripts(result, nonce) : result;
+    };
+
+    // Much faster than a stream. React marks what it could not finish, and throws when there is nothing to show.
+    // Then the page is rendered again below, which can wait and handles errors.
+    const kind = `${status} ${route.id}`;
+    if (!options.dev && !waits.has(kind)) {
+      try {
+        const html = renderToString(inPage());
+        // Only its stream adds the doctype.
+        if (!html.includes("<!--$!-->")) return finish(html.startsWith("<html") ? `<!DOCTYPE html>${html}` : html);
+      } catch {}
+    }
+
     return new Promise((resolve, reject) => {
       let shellSent = false;
       let lateErrors = 0;
       const ready = () => {
         shellSent = true;
-        const headers = nonce ? [HTML, [POLICY_HEADER, allowScripts(options.policy, [`'nonce-${nonce}'`])]] : [HTML];
-        const result = { status, meta, headers, body: { pipe: stream.pipe, tail: () => (lateErrors ? lateErrorHtml(modules, params, requestId, nonce) : "") } };
-        resolve(nonce && complete ? listScripts(result, nonce) : result);
+        // It works as a stream, so the next request can go there directly.
+        waits.add(kind);
+        resolve(finish({ pipe: stream.pipe, tail: () => (lateErrors ? lateErrorHtml(modules, params, requestId, nonce) : "") }));
       };
-      const stream = renderToPipeableStream(h(RenderContext, { value: page }, tree), {
+      const stream = renderToPipeableStream(inPage(), {
         nonce,
         // A finished page needs no scripts to put its late parts in place.
         progressiveChunkSize: complete ? Infinity : undefined,
