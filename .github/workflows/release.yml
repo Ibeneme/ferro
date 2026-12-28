@@ -57,8 +57,32 @@ jobs:
       - run: node tests/smoke.mjs release/create-ferrojs-${GITHUB_REF_NAME#v}.tgz release/ferrojs-${GITHUB_REF_NAME#v}.tgz
         shell: bash
 
+  docker:
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v8
+        with: { name: packages, path: release }
+      - run: |
+          version=${GITHUB_REF_NAME#v}
+          python3 -m http.server 8000 --directory release &
+          sleep 1
+          export FERROJS_PACKAGE=http://localhost:8000/ferrojs-$version.tgz
+          npx --yes http://localhost:8000/create-ferrojs-$version.tgz my-app
+          cd my-app
+          npm install
+          docker build --network host -t my-app .
+          docker run -d --name app -p 3000:3000 my-app
+          curl --retry 20 --retry-delay 1 --retry-all-errors -sf localhost:3000/_ferro/ready
+          curl -sf "localhost:3000/api/hello?name=Ada" | grep "Hello, Ada"
+          time docker stop app
+          test "$(docker inspect app -f '{{.State.ExitCode}}')" = 0
+
   publish:
-    needs: smoke
+    needs: [smoke, docker]
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
