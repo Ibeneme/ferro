@@ -15,3 +15,5 @@ Needs `rustc` and `node` on Linux or macOS. It takes about a minute. Windows nam
 | `stream_mib_s` | Worker to Rust, 256 MiB in 64 KiB chunks |
 
 Run it on an idle machine and compare rounds with each other first: if they disagree widely, discard the run. This measures transport and encoding only. It says nothing about Ferro's speed or any other framework's.
+
+Raw results are in [`results/`](results). They came from [this GitHub Actions run](https://github.com/Ibeneme/ferro/actions/runs/52214644343).

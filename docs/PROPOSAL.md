@@ -190,7 +190,20 @@ u32 length | u8 type | u32 stream id | payload
 
 Two departures from the brief's sketch: IDs are integers scoped to a connection, and `params` values can be arrays, because catch-all routes need them.
 
-**Metadata encoding is not decided.** Metadata starts as JSON behind a version byte. [`benchmarks/ipc-spike`](../benchmarks/ipc-spike) compares transports and JSON with a binary encoding.
+**Metadata encoding: JSON, behind a version byte.** In [`benchmarks/ipc-spike`](../benchmarks/ipc-spike), a hand-written binary encoding showed no consistent gain over JSON. Bodies are raw bytes either way.
+
+Lowest and highest of 6 runs (Node 24.22.3 and 26.13.1, 3 rounds each) on GitHub-hosted Ubuntu 24.04 runners, AMD EPYC 9V74:
+
+| Transport | Metadata | Median round trip, µs | Pipelined requests/s, thousands | Stream, MiB/s |
+|---|---|---|---|---|
+| Unix socket | JSON | 23–32 | 140–161 | 1627–2346 |
+| Unix socket | Binary | 22–31 | 137–166 | 1737–2064 |
+| Loopback TCP | JSON | 30–35 | 60–78 | 1327–1649 |
+| Loopback TCP | Binary | 29–32 | 73–85 | 1442–1625 |
+| stdio | JSON | 20–22 | 147–172 | 1251–1416 |
+| stdio | Binary | 19–22 | 137–201 | 1230–1494 |
+
+Unix sockets handled about twice the pipelined requests of loopback TCP. Standard input/output was as fast or faster on small messages, so rejecting it is a safety choice, not a speed one. These shared runners are good enough to choose a design but not for public performance claims, and Windows named pipes are untested.
 
 ## 7. Rendering architecture
 
@@ -391,4 +404,4 @@ Two items move earlier than in the brief: bounded queues, body limits and host c
 
 Versions were read from the crates.io, npm and nodejs.org registries on 2026-12-28. Documentation claims link to the page they came from.
 
-**Not verified:** startup and memory for any runtime; React and Preact bundle sizes; image libraries (Phase 4); platform coverage for Bun; which npm packages work; trademark status of the name.
+**Not verified:** IPC over Windows named pipes; startup and memory for any runtime; React and Preact bundle sizes; image libraries (Phase 4); platform coverage for Bun; which npm packages work; trademark status of the name.
