@@ -90,9 +90,13 @@ export function serverConfig({ server = {}, runtime = {}, cache = {}, security =
   };
 }
 
-export async function loadConfig(root, mode) {
-  // Real environment variables win over .env files.
+/** Real environment variables win over .env files. */
+export function loadEnvFiles(root, mode) {
   for (const [key, value] of Object.entries(loadEnv(mode, root, ""))) process.env[key] ??= value;
+}
+
+export async function loadConfig(root, mode) {
+  loadEnvFiles(root, mode);
   const file = ["ts", "js", "mjs"].map((ext) => path.join(root, `ferrojs.config.${ext}`)).find(existsSync);
   if (!file) return {};
   const result = await loadConfigFromFile({ command: mode === "development" ? "serve" : "build", mode }, file, root);

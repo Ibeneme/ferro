@@ -185,7 +185,7 @@ export function Todos() {
 Start a new app with Supabase ready to use:
 
 ```bash
-npx https://github.com/Ibeneme/ferro/releases/download/v0.2.0/create-ferrojs-0.2.0.tgz my-app --supabase
+npx https://github.com/Ibeneme/ferro/releases/download/v0.2.1/create-ferrojs-0.2.1.tgz my-app --supabase
 ```
 
 Open `/notes` in your app. It shows the steps: create a project, run `notes.sql`, and copy two values into `.env`.
@@ -206,7 +206,7 @@ The same file works in `load` and in the browser. Logins, live updates and file 
 ## Firebase
 
 ```bash
-npx https://github.com/Ibeneme/ferro/releases/download/v0.2.0/create-ferrojs-0.2.0.tgz my-app --firebase
+npx https://github.com/Ibeneme/ferro/releases/download/v0.2.1/create-ferrojs-0.2.1.tgz my-app --firebase
 ```
 
 Open `/notes` and follow the steps there.

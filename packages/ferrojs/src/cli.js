@@ -33,11 +33,11 @@ export function serverBinary() {
 }
 
 async function start(root, { port, host }) {
-  const { loadConfig } = await import("./config.js");
-  // Only for .env files here; settings were saved by the build.
+  const { loadEnvFiles } = await import("./config.js");
   const dist = path.join(root, ".ferro/build");
   if (!existsSync(path.join(dist, "manifest.json"))) throw new Error('No build found. Run "npm run build" first.');
-  await loadConfig(root, "production");
+  // Settings were saved by the build. The config file may need build tools that are no longer installed.
+  loadEnvFiles(root, "production");
   const args = ["--dist", dist, "--node", process.execPath, "--worker", path.join(here, "worker.js")];
   if (port !== undefined) args.push("--port", String(port));
   if (host !== undefined) args.push("--host", host);

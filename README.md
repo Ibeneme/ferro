@@ -3,7 +3,7 @@
 **Ship less, feel instant.** Build websites with ordinary React and TypeScript, served by an engine written in Rust.
 
 ```bash
-npx https://github.com/Ibeneme/ferro/releases/download/v0.2.0/create-ferrojs-0.2.0.tgz my-app
+npx https://github.com/Ibeneme/ferro/releases/download/v0.2.1/create-ferrojs-0.2.1.tgz my-app
 ```
 
 Add `--supabase` or `--firebase` to start with one of them set up.
