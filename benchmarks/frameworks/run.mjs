@@ -15,6 +15,8 @@ const PORT = 4600;
 const SECONDS = Number(process.env.SECONDS ?? 6);
 const ROUNDS = Number(process.env.ROUNDS ?? 3);
 const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+// fetch() asks for gzip and reuses connections (which may have timed out during a load test) unless told otherwise.
+const get = (url, headers) => fetch(url, { headers: { "accept-encoding": "identity", connection: "close", ...headers } });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 for (const app of ["ferro", "next"]) for (const f of ["Table.jsx", "Counter.jsx"]) copyFileSync(path.join(here, f), path.join(here, app, f));
@@ -85,7 +87,7 @@ for (let round = 0; round < ROUNDS; round++) {
     });
     try {
       const base = `http://127.0.0.1:${PORT}`;
-      while (!(await fetch(`${base}/api?name=a`).then((r) => r.ok, () => false))) {
+      while (!(await get(`${base}/api?name=a`).then((r) => r.ok, () => false))) {
         assert.ok(performance.now() - started < 30_000, `${name} did not start`);
         await sleep(10);
       }
@@ -94,8 +96,7 @@ for (let round = 0; round < ROUNDS; round++) {
       await sleep(1500);
       e.idle.push(memory(child.pid));
       for (const [page, [url, headers, expected]] of Object.entries(pages)) {
-        // fetch() asks for gzip unless told otherwise.
-        const res = await fetch(base + url, { headers: { "accept-encoding": "identity", ...headers } });
+        const res = await get(base + url, headers);
         const text = (await res.text()).replaceAll("<!-- -->", "");
         assert.ok(res.ok && text.includes(expected), `${name} ${page}: ${text.slice(0, 200)}`);
         assert.equal(res.headers.get("content-encoding") ?? "", headers["accept-encoding"] ?? "", `${name} ${page} encoding`);
@@ -104,10 +105,12 @@ for (let round = 0; round < ROUNDS; round++) {
       }
       e.busy.push(memory(child.pid));
       if (!e.js) {
-        const html = await (await fetch(base)).text();
-        const files = new Set([...html.matchAll(/(?:src|href)="([^"]+\.js[^"]*)"/g)].map((m) => m[1]).filter((f) => !new RegExp(`<script[^>]*${f.replace(/[.?*+()[\]]/g, "\\$&")}[^>]*noModule`, "i").test(html)));
+        const html = await (await get(base)).text();
+        // Every script the HTML names, except those only old browsers load.
+        const tags = html.match(/<[^>]+\.js[^>]*>/g).filter((tag) => !/nomodule/i.test(tag));
+        const files = new Set(tags.flatMap((tag) => [...tag.matchAll(/(?:src|href)="([^"]+\.js)[^"]*"/g)].map((m) => m[1])));
         e.js = 0;
-        for (const f of files) e.js += gzipSync(Buffer.from(await (await fetch(base + f)).arrayBuffer())).length / 1024;
+        for (const f of files) e.js += gzipSync(Buffer.from(await (await get(base + f)).arrayBuffer())).length / 1024;
         e.html = gzipSync(html).length / 1024;
       }
     } finally {
@@ -136,7 +139,7 @@ const report = [
     one("Start until first answer, ms", (e) => Math.round(median(e.start))),
     one("Memory at rest, MB", (e) => Math.round(median(e.idle))),
     one("Memory after load, MB", (e) => Math.round(median(e.busy))),
-    one("JavaScript for a page with one button, KB gzip", (e) => e.js.toFixed(1)),
+    one("JavaScript named in the HTML of a page with one button, KB gzip", (e) => e.js.toFixed(1)),
     one("HTML of that page, KB gzip", (e) => e.html.toFixed(1)),
   ]),
 ].join("\n");
