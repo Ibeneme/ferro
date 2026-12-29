@@ -6,7 +6,7 @@ use bytes::{BufMut, Bytes, BytesMut};
 use std::io;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-pub const PROTOCOL: u64 = 1;
+pub const PROTOCOL: u64 = 2;
 /// Bytes either side may send before the receiver grants more.
 pub const WINDOW: usize = 256 * 1024;
 const MAX_FRAME: usize = 16 * 1024 * 1024;
@@ -23,6 +23,17 @@ pub const PONG: u8 = 9;
 pub const INVALIDATE: u8 = 10;
 pub const INVALIDATED: u8 = 11;
 pub const READY: u8 = 12;
+/// Looks up saved data. The answer has the same type and id.
+pub const CACHE_GET: u8 = 13;
+pub const CACHE_SET: u8 = 14;
+/// The payload is a topic.
+pub const SUBSCRIBE: u8 = 15;
+pub const UNSUBSCRIBE: u8 = 16;
+/// A topic, a zero byte, then a message as in a WebSocket's BODY frame.
+pub const PUBLISH: u8 = 17;
+
+// On a WebSocket, every BODY frame is one message: this byte, then the data.
+pub const TEXT: u8 = 0;
 
 pub fn frame(kind: u8, stream: u32, payload: &[u8]) -> Bytes {
     let mut b = BytesMut::with_capacity(9 + payload.len());

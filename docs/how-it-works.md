@@ -14,6 +14,8 @@ flowchart LR
 
 **`ferro-server`** is written in Rust. It accepts connections, checks limits, finds the route, and sends files and kept pages from memory.
 
+It also makes smaller copies of pictures, keeps cached pages and data (in memory, and in Redis if you use it), and holds WebSocket connections.
+
 **Workers** are normal Node.js processes that run your React code. If one crashes, freezes or uses too much memory, the server replaces it. The requests on that worker fail; the rest of the site keeps running.
 
 Rust does not make React itself faster. A `dynamic` page still runs React in Node.js, plus a small cost for passing it through the server. The gain is on `static` and `incremental` pages, where no JavaScript runs, and in keeping the site responsive when your code is not. See the [benchmarks](../benchmarks/README.md).
@@ -25,7 +27,7 @@ Rust does not make React itself faster. A `dynamic` page still runs React in Nod
 3. Files from `public` and the build are sent.
 4. The rate limit is applied.
 5. Redirects are applied, and an extra `/` at the end is removed.
-6. Forms from other websites are blocked.
+6. WebSockets are connected. Forms and server functions called from other websites are blocked.
 7. The route is found. The most exact match wins: `about`, then `[slug]`, then `[...path]`.
 8. A `static` page is sent from memory. An `incremental` page is sent from the cache or made once. Everything else goes to the least busy worker.
 

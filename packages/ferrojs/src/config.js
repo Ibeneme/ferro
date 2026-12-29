@@ -27,10 +27,12 @@ const SCHEMA = {
     requestTimeout: is.positive, maxPendingRequests: is.count, maxMemoryPerWorker: is.size, hangTimeout: is.positive,
   },
   cache: { maxSize: is.size },
+  images: { quality: [(v) => Number.isInteger(v) && v >= 1 && v <= 100, "a number from 1 to 100"] },
   security: {
     csrf: is.boolean, allowedOrigins: is.strings, headers: is.object,
     rateLimit: { windowMs: is.positive, max: is.positive },
   },
+  browser: [(v) => v === "react" || v === "preact", '"react" or "preact"'],
   navigation: { prefetch: is.boolean, viewTransitions: is.boolean },
   performance: { maxClientJS: is.size },
   compression: is.boolean,
@@ -60,7 +62,7 @@ export function validate(config, schema = SCHEMA, prefix = "") {
 }
 
 /** The part of the config the Rust server reads. */
-export function serverConfig({ server = {}, runtime = {}, cache = {}, security = {}, compression = true, redirects = [] }) {
+export function serverConfig({ server = {}, runtime = {}, cache = {}, images = {}, security = {}, compression = true, redirects = [] }) {
   const size = (object, key) => (object[key] === undefined ? {} : { [key]: parseSize(object[key]) });
   return {
     server: { ...server, ...size(server, "bodyLimit") },
@@ -70,6 +72,7 @@ export function serverConfig({ server = {}, runtime = {}, cache = {}, security =
       ...(runtime.workers === undefined ? {} : { workers: runtime.workers === "auto" ? 0 : runtime.workers }),
     },
     cache: size(cache, "maxSize"),
+    images,
     security: {
       csrf: true,
       ...security,
@@ -90,9 +93,13 @@ export function serverConfig({ server = {}, runtime = {}, cache = {}, security =
   };
 }
 
-export async function loadConfig(root, mode) {
-  // Real environment variables win over .env files.
+/** Real environment variables win over .env files. */
+export function loadEnvFiles(root, mode) {
   for (const [key, value] of Object.entries(loadEnv(mode, root, ""))) process.env[key] ??= value;
+}
+
+export async function loadConfig(root, mode) {
+  loadEnvFiles(root, mode);
   const file = ["ts", "js", "mjs"].map((ext) => path.join(root, `ferrojs.config.${ext}`)).find(existsSync);
   if (!file) return {};
   const result = await loadConfigFromFile({ command: mode === "development" ? "serve" : "build", mode }, file, root);

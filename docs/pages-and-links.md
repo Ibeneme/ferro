@@ -145,6 +145,23 @@ export default function PhotoPage() {
 }
 ```
 
-`Image` waits to load pictures until they are near the screen. Give the main picture at the top of a page `priority`. It does not resize or convert files, so compress big photos before adding them.
+Put your best, full-size picture in `public`. On the live site, `Image`:
+
+- sends each visitor a copy in the size their screen needs, as WebP, which is usually much smaller
+- keeps the colours of phone photos, and turns photos the right way up
+- waits to load a picture until it is near the screen
+
+A 2.4 MB photo of 6016 pixels became 69 KB at 1600 pixels in our test.
+
+| Option | Meaning |
+|---|---|
+| `width`, `height` | The size you show it at. They stop the page from jumping while it loads. |
+| `priority` | Load at once. Use it for the main picture at the top of a page. |
+| `sizes` | When the width changes with the screen, such as `sizes="(max-width: 700px) 100vw, 50vw"` |
+| `optimize={false}` | Send the original file |
+
+Drawings and screenshots in PNG stay exact or nearly so. SVG and GIF files, and pictures from other websites, are sent unchanged. For higher or lower quality, set [`images.quality`](settings.md#others).
+
+The first visitor to ask for a size waits a moment, often under half a second, while it is made. After that it is ready for everyone, also after a restart. `npm run dev` always shows the original.
 
 Next: [Components](components.md)

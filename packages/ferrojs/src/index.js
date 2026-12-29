@@ -51,6 +51,77 @@ export const revalidateTag = (...tags) => invalidate(tags);
 /** Throws away the cached page at each path, for example "/blog/hello". */
 export const revalidatePath = (...paths) => invalidate(paths.map((p) => `path:${decodeURI(p)}`));
 
+const computing = new Map();
+
+/**
+ * Remembers what `fn` returns, for all visitors and all workers. `name` must be unique in the app.
+ * Results are stored as JSON.
+ */
+export function cacheData(name, fn, { maxAge, staleWhileRevalidate = 0, tags = [] } = {}) {
+  if (!Number.isInteger(maxAge) || maxAge < 0) throw new Error(`cacheData("${name}") needs { maxAge: 60 } (in seconds).`);
+  const run = async (args) => {
+    const json = JSON.stringify(await fn(...args));
+    if (json === undefined) throw new Error(`cacheData("${name}") got undefined. Return null when there is nothing.`);
+    return json;
+  };
+  return async (...args) => {
+    // The worker installs this. In development nothing is remembered.
+    const store = globalThis.__ferroCache;
+    if (!store) return JSON.parse(await run(args));
+    const key = `data:${name}:${JSON.stringify(args)}`;
+    const seen = { key, tags: typeof tags === "function" ? tags(...args) : tags };
+    const { found, stale, versions, body } = await store.get(seen);
+    if (found && !stale) return JSON.parse(body);
+    // Versions change when a tag is thrown away, so nobody joins work that began before that.
+    // shortcut: two workers may do the same work once each, coordinate in Rust if that gets expensive
+    const id = `${key}${JSON.stringify(versions)}`;
+    if (!computing.has(id)) {
+      const work = run(args).then((json) => {
+        store.set({ ...seen, versions, policy: { maxAge, staleWhileRevalidate } }, json);
+        return json;
+      });
+      computing.set(id, work);
+      work.catch(() => {}).then(() => computing.delete(id));
+    }
+    const work = computing.get(id);
+    if (!found) return JSON.parse(await work);
+    work.catch((error) => console.error(`cacheData("${name}") could not refresh:`, error));
+    return JSON.parse(body);
+  };
+}
+
+const currentCall = (what) => {
+  const call = globalThis.__ferroCall?.();
+  if (!call) throw new Error(`${what} only works inside a "use server" function while it handles a visitor's request.`);
+  return call;
+};
+
+/** The visitor's request, inside a "use server" function. */
+export const getRequest = () => currentCall("getRequest()").request;
+
+/** Sets a cookie, inside a "use server" function. Scripts cannot read it unless httpOnly is false. */
+export function setCookie(name, value, { maxAge, path = "/", domain, httpOnly = true, secure, sameSite = "Lax" } = {}) {
+  const call = currentCall("setCookie()");
+  if (!/^[\w!#$%&'*+.^`|~-]+$/.test(name)) throw new Error(`"${name}" is not a valid cookie name.`);
+  if (/[;\s]/.test(`${path}${domain ?? ""}`)) throw new Error("A cookie's path and domain cannot contain spaces or semicolons.");
+  if (!["Lax", "Strict", "None"].includes(sameSite)) throw new Error('sameSite must be "Lax", "Strict" or "None".');
+  const parts = [`${name}=${encodeURIComponent(value)}`, `Path=${path}`, `SameSite=${sameSite}`];
+  if (maxAge !== undefined) parts.push(`Max-Age=${Math.trunc(maxAge)}`);
+  if (domain) parts.push(`Domain=${domain}`);
+  if (httpOnly) parts.push("HttpOnly");
+  if (secure ?? new URL(call.request.url).protocol === "https:") parts.push("Secure");
+  call.cookies.push(parts.join("; "));
+}
+
+/** Handles a WebSocket. Export it as default from a file named socket.ts. */
+export const defineSocket = (socket) => socket;
+
+/** Sends a message to every open WebSocket that subscribed to `topic`. */
+export function publish(topic, data) {
+  if (!globalThis.__ferroPublish) throw new Error("publish() only works on the server.");
+  globalThis.__ferroPublish(topic, data);
+}
+
 export const defineConfig = (config) => config;
 export const defineMiddleware = (middleware) => middleware;
 
@@ -62,13 +133,32 @@ export function Link({ href, prefetch = true, ...props }) {
   return createElement("a", { href, "data-prefetch": prefetch ? "" : undefined, "aria-current": current, ...props });
 }
 
-/** An <img> with good loading defaults. Width and height stop the page from jumping. */
-export function Image({ priority = false, ...props }) {
+// Keep in step with crates/ferro-server/src/images.rs.
+const WIDTHS = [160, 320, 480, 640, 828, 1080, 1280, 1600, 1920, 2560];
+
+/**
+ * A picture that loads fast. Your own .jpg, .png and .webp files are sent as WebP in the size
+ * the screen needs. Width and height stop the page from jumping.
+ */
+export function Image({ priority = false, optimize = true, src, width, sizes, ...props }) {
+  const sources = {};
+  if (optimize && /^\/(?!\/)[^?#]+\.(jpe?g|png|webp)$/i.test(src)) {
+    const at = (w) => `/_ferro/image?src=${encodeURIComponent(src)}&w=${w}`;
+    // Sharp screens need twice the width. Without a usual size, offer all of them.
+    const enough = sizes ? WIDTHS.length : WIDTHS.findIndex((w) => w >= width * 2) + 1 || WIDTHS.length;
+    sources.srcSet = WIDTHS.slice(0, enough).map((w) => `${at(w)} ${w}w`).join(", ");
+    sources.sizes = sizes ?? `(max-width: ${width}px) 100vw, ${width}px`;
+  }
   return createElement("img", {
     loading: priority ? "eager" : "lazy",
     fetchPriority: priority ? "high" : undefined,
     decoding: "async",
+    sizes,
+    ...sources,
+    width,
     ...props,
+    // After srcSet, so that browsers do not start loading the original first.
+    src,
   });
 }
 

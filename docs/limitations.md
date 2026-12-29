@@ -1,19 +1,18 @@
 # What is missing
 
-FerroJS 0.2 is young. It has many automatic tests but has not run real production sites yet. Options may change between 0.x versions.
+FerroJS 0.3 is young. It has many automatic tests but has not run real production sites yet. Options may change between 0.x versions.
 
 ## Not available
 
 | Feature | What to do now |
 |---|---|
 | Client-side router | Each link loads a full page |
-| API routes, Server Actions | Call your API, Firebase or Supabase [directly](data.md) |
+| API routes | [Server functions](data.md#on-the-server-after-a-click-server-functions), or your API, Firebase or Supabase directly |
 | React Server Components | `load` |
-| Image resizing and conversion | Compress files yourself, or use an image service |
-| Cache for data (only pages are cached) | Cache inside your own code |
-| Cache shared between servers | Short cache times |
-| Cache that survives a restart | Pages are made again on the first visit |
-| Its own WebSocket server | Live updates from Supabase or Firebase, or a separate server |
+| Smaller copies of pictures from other websites | Put them in `public`, or use an image service |
+| AVIF pictures | WebP |
+| WebSocket messages between servers | Live updates from Supabase or Firebase |
+| Cache that survives a restart without Redis | Pages are made again on the first visit |
 | HTTP/2 and HTTPS | Put a proxy in front |
 | Edge and serverless platforms | A normal server or container |
 | Nonces for a strict Content-Security-Policy | FerroJS uses small inline scripts, so a strict policy blocks them |
@@ -22,7 +21,8 @@ FerroJS 0.2 is young. It has many automatic tests but has not run real productio
 ## Known limits
 
 - React context does not cross from one interactive component to another.
-- Middleware runs only for addresses that match a route, not for files in `public`.
+- Middleware runs only for pages, not for files in `public`, server functions or WebSockets.
+- A server function called from a script does not refresh the page by itself. Return the new value, or call `location.reload()`.
 - An error while a page is streaming cannot change the status code, because it was already sent. Visitors see your error page inside the page.
 - `useId` values and state start again on each page.
 
@@ -32,12 +32,14 @@ FerroJS 0.2 is young. It has many automatic tests but has not run real productio
 |---|---|
 | `async` page components that fetch | `load` function, result in `data` |
 | `next/link` | `Link` from `ferrojs` |
-| `next/image` | `Image` from `ferrojs`, without resizing |
+| `next/image` | `Image` from `ferrojs` |
+| `unstable_cache`, `"use cache"` | `cacheData` |
 | `export const revalidate = 60` | `render = "incremental"` and `cache = { maxAge: 60 }` |
 | `generateStaticParams` | `paths` |
 | `generateMetadata` | `metadata` as a function |
 | `cookies()`, `headers()` | `getCookies(request)`, `request.headers` |
-| Server Actions, `route.ts` | Your API, Firebase or Supabase, called directly |
+| Server Actions | `"use server"` files. Not inside a function. |
+| `route.ts` | Server functions, or your API called directly |
 | `sitemap.ts`, `robots.ts` | Made for you when `site` is set |
 | One `middleware.ts` | One in any folder |
 | `useRouter().push()` | `location.assign()` |

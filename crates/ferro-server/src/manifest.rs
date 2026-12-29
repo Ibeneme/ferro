@@ -1,8 +1,8 @@
 //! The build manifest: everything the server needs to know about an app.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const MANIFEST_VERSION: u32 = 1;
+pub const MANIFEST_VERSION: u32 = 2;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -13,6 +13,10 @@ pub struct Manifest {
     /// Prerendered pages, keyed by decoded URL path.
     pub pages: HashMap<String, Asset>,
     pub not_found: Asset,
+    /// WebSocket addresses.
+    pub sockets: Vec<Route>,
+    /// True when the app has "use server" functions.
+    pub actions: bool,
     pub config: Config,
 }
 
@@ -51,7 +55,7 @@ pub enum Mode {
     Dynamic,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CachePolicy {
     /// Seconds a response stays fresh.
@@ -83,6 +87,7 @@ pub struct Config {
     pub server: ServerConfig,
     pub runtime: RuntimeConfig,
     pub cache: CacheConfig,
+    pub images: ImagesConfig,
     pub security: SecurityConfig,
     pub compression: bool,
     pub redirects: Vec<Redirect>,
@@ -150,6 +155,18 @@ pub struct CacheConfig {
 impl Default for CacheConfig {
     fn default() -> Self {
         Self { max_size: 128 * 1024 * 1024 }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ImagesConfig {
+    pub quality: u8,
+}
+
+impl Default for ImagesConfig {
+    fn default() -> Self {
+        Self { quality: 92 }
     }
 }
 

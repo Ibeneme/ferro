@@ -53,8 +53,8 @@ Your address, without a path. Turns on the sitemap, `robots.txt` and canonical l
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `csrf` | `true` | Blocks forms sent from other websites |
-| `allowedOrigins` | `[]` | Sites that may send forms, such as `"https://admin.example.com"` |
+| `csrf` | `true` | Blocks forms sent from other websites. Server functions are always protected. |
+| `allowedOrigins` | `[]` | Sites that may send forms, call server functions and open WebSockets, such as `"https://admin.example.com"` |
 | `headers` | see below | Extra headers on every response |
 | `rateLimit` | off | `{ windowMs, max }`: requests per visitor address. Static files do not count. |
 
@@ -66,7 +66,9 @@ FerroJS always sends `x-content-type-options: nosniff`, `referrer-policy: strict
 |---|---|---|
 | `navigation.prefetch` | `true` | Load linked pages early |
 | `navigation.viewTransitions` | `false` | Fade between pages |
-| `cache.maxSize` | `"128MB"` | Memory for kept pages. The least used are dropped first. |
+| `browser` | `"react"` | `"preact"` sends [much less JavaScript](caching.md#make-it-about-8-times-smaller) |
+| `images.quality` | `92` | 1 to 100. Lower makes smaller pictures. |
+| `cache.maxSize` | `"128MB"` | Memory for kept pages and data. The least used are dropped first. |
 | `performance.maxClientJS` | none | Largest JavaScript per page |
 | `compression` | `true` | Smaller downloads |
 | `redirects` | `[]` | `{ source, destination, permanent }` |
@@ -79,4 +81,5 @@ FerroJS always sends `x-content-type-options: nosniff`, `referrer-policy: strict
 | `PORT`, `HOST` | Where to listen |
 | `FERRO_LOG` | `debug` prints every request |
 | `FERRO_LOG_FORMAT` | `json` for log tools |
+| `FERRO_CACHE_URL` | Redis address, to [share kept pages and data](caching.md#more-than-one-server) between servers |
 | `FERRO_SERVER` | Path to your own build of the Rust server |

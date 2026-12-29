@@ -6,6 +6,8 @@ export default defineConfig({
   site: "https://example.com",
   // Fade between pages in browsers that support it.
   navigation: { viewTransitions: true },
+  // Much less JavaScript. Most React libraries work with it. Try your app with "npm run build" and "npm start".
+  // browser: "preact",
   // Fail the build if a page sends more JavaScript than this.
   performance: { maxClientJS: "120KB" },
   vite: { plugins: [tailwindcss()] },

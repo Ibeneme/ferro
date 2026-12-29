@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const cli = path.join(root, "packages/ferrojs/bin/ferrojs.js");
@@ -62,7 +63,7 @@ async function launch(args, dir, ready, env = {}) {
 }
 
 /** Runs a finished build, optionally with other settings (merged into the manifest). */
-export async function start(dir, config = {}, name = "run") {
+export async function start(dir, config = {}, name = "run", files = {}) {
   const copy = `${dir}-${name}`;
   await rm(copy, { recursive: true, force: true });
   await mkdir(path.join(copy, ".ferro"), { recursive: true });
@@ -73,7 +74,29 @@ export async function start(dir, config = {}, name = "run") {
     manifest.config[key] = typeof value === "object" && !Array.isArray(value) ? { ...manifest.config[key], ...value } : value;
   }
   await writeFile(file, JSON.stringify(manifest));
+  for (const [name, text] of Object.entries(files)) await writeFile(path.join(copy, name), text);
   return launch([cli, "start", "--port", "0"], copy, "/_ferro/ready");
 }
 
 export const dev = (dir, port) => launch([cli, "dev", "--port", String(port)], dir, "/");
+
+/** A picture with smooth colours and sharp lines, written by hand to need no library. */
+export function png(width, height) {
+  const rows = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const at = y * (width * 3 + 1) + 1 + x * 3;
+      const line = (x ^ y) % 64 === 0 ? 90 : 0;
+      rows[at] = (x * 255) / width; rows[at + 1] = (y * 255) / height; rows[at + 2] = 100 + line + ((x * 7919 + y * 104729) % 23);
+    }
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length); body.copy(out, 4); out.writeUInt32BE(zlib.crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0); head.writeUInt32BE(height, 4); head[8] = 8; head[9] = 2;
+  return Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}

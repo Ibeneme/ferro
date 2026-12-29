@@ -121,6 +121,8 @@ export interface FerroConfig {
     hangTimeout?: number;
   };
   cache?: { maxSize?: number | string };
+  /** Quality of converted pictures, 1 to 100. The default, 92, looks the same as the original to most people. */
+  images?: { quality?: number };
   security?: {
     /** Block form posts from other websites. On by default. */
     csrf?: boolean;
@@ -128,6 +130,11 @@ export interface FerroConfig {
     headers?: Record<string, string>;
     rateLimit?: { windowMs: number; max: number };
   };
+  /**
+   * What runs interactive components in the browser. "preact" is much smaller than React and works
+   * with most React code. The default is "react". Used by `build`; `dev` always uses React.
+   */
+  browser?: "react" | "preact";
   navigation?: {
     /** Load linked pages just before they are clicked. On by default. */
     prefetch?: boolean;
@@ -147,12 +154,72 @@ export function defineMiddleware(middleware: Middleware): Middleware;
 export function notFound(): never;
 export function redirect(location: string, status?: 301 | 302 | 303 | 307 | 308): never;
 export function getCookies(request: Request): Record<string, string | undefined>;
+/**
+ * Remembers what a function returns, for all visitors. Results travel as JSON, so a Date comes back as text.
+ *
+ *     const getPosts = cacheData("posts", () => db.posts(), { maxAge: 60, tags: ["posts"] });
+ */
+export function cacheData<Args extends unknown[], T>(
+  /** Unique in your app. */
+  name: string,
+  fn: (...args: Args) => Promise<T> | T,
+  options: {
+    /** Seconds a result stays fresh. */
+    maxAge: number;
+    /** Seconds after that during which the old result is used while a new one is fetched. */
+    staleWhileRevalidate?: number;
+    /** Labels for `revalidateTag`. */
+    tags?: string[] | ((...args: Args) => string[]);
+  },
+): (...args: Args) => Promise<T>;
+/** The visitor's request. Only inside a "use server" function. */
+export function getRequest(): Request;
+/** Sets a cookie. Only inside a "use server" function. */
+export function setCookie(
+  name: string,
+  value: string,
+  options?: {
+    /** Seconds until it expires. 0 removes it. Without this, it lasts until the browser closes. */
+    maxAge?: number;
+    path?: string;
+    domain?: string;
+    /** Hide it from scripts. On by default. */
+    httpOnly?: boolean;
+    /** Only send it over https. On by default on https pages. */
+    secure?: boolean;
+    sameSite?: "Lax" | "Strict" | "None";
+  },
+): void;
+
+/** One visitor's connection. */
+export interface Socket {
+  /** Yours to use, for example to remember who this is. */
+  data: Record<string, any>;
+  send(data: string | ArrayBuffer | ArrayBufferView): void;
+  close(): void;
+  /** Receive everything sent with `publish(topic, ...)`. */
+  subscribe(topic: string): void;
+  unsubscribe(topic: string): void;
+}
+export interface SocketHandler {
+  /** Runs before the visitor is connected. Return a Response, such as status 401, to refuse. */
+  open?(socket: Socket, info: { request: Request; params: Record<string, string | string[]> }): unknown;
+  message?(socket: Socket, data: string | Uint8Array): unknown;
+  close?(socket: Socket): unknown;
+}
+export function defineSocket(handler: SocketHandler): SocketHandler;
+/** Sends a message to every open WebSocket that subscribed to this topic. */
+export function publish(topic: string, data: string | ArrayBuffer | ArrayBufferView): void;
 export function revalidateTag(...tags: string[]): Promise<void>;
 export function revalidatePath(...paths: string[]): Promise<void>;
 
 export const Link: ComponentType<AnchorHTMLAttributes<HTMLAnchorElement> & { href: string; prefetch?: boolean }>;
 export const Image: ComponentType<
-  ImgHTMLAttributes<HTMLImageElement> & { src: string; alt: string; width: number; height: number; priority?: boolean }
+  ImgHTMLAttributes<HTMLImageElement> & { src: string; alt: string; width: number; height: number;
+    /** Load at once. For the main picture at the top of a page. */
+    priority?: boolean;
+    /** Set to false to send the original file. */
+    optimize?: boolean }
 >;
 export function Await<T>(props: { promise: Promise<T>; fallback?: ReactNode; children: (value: T) => ReactNode }): ReactNode;
 

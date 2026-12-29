@@ -20,6 +20,10 @@ const cases = [
   ["server file in the browser", { "app/page.tsx": 'import C from "../c";\nexport default () => <C />;', "c.tsx": '"use client";\nimport { db } from "./db.server";\nexport default () => <p>{db}</p>;', "db.server.ts": "export const db = 1;" }, /cannot import \.\/db\.server/],
   ["function sent to an island", { "app/page.tsx": 'import C from "../c";\nexport default () => <C save={() => 1} />;', "c.tsx": '"use client";\nexport default function Save(p: any) { return <p>{typeof p.save}</p>; }' }, /prop "save" of <Save> is a function/],
   ["speed budget", { "app/page.tsx": 'import C from "../c";\nexport const performance = { maxClientJS: "1KB" };\nexport default () => <C />;', "c.tsx": '"use client";\nexport default () => <p>x</p>;' }, /\/ sends [\d.]+ KB of JavaScript; its limit is 1KB/],
+  ["action that is not a function", { "app/page.tsx": 'import { x } from "../a";\nexport default () => <p>{x}</p>;', "a.ts": '"use server";\nexport const x = 1;' }, /a\.ts starts with "use server", so it can only export functions, but "x" is not one/],
+  ["use server inside a function", { "app/page.tsx": 'export default () => { const save = async () => { "use server"; }; return <form action={save} />; }' }, /"use server" must be the first line of its own file/],
+  ["socket without a default export", { "app/page.tsx": page, "app/live/socket.ts": "export const x = 1;" }, /socket\.ts must have: export default defineSocket/],
+  ["data cache without an age", { "app/page.tsx": `import { cacheData } from "ferrojs";\ncacheData("x", () => 1);\n${page}` }, /cacheData\("x"\) needs/],
   ["config typo", { "app/page.tsx": page, "ferrojs.config.ts": "export default { sever: {} };" }, /"sever" is not a known option/],
   ["public file and page share a URL", { "app/about/page.tsx": page, "public/about": "x" }, /have the same URL/],
 ];

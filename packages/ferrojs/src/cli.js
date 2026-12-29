@@ -33,14 +33,22 @@ export function serverBinary() {
 }
 
 async function start(root, { port, host }) {
-  const { loadConfig } = await import("./config.js");
-  // Only for .env files here; settings were saved by the build.
+  const { loadEnvFiles } = await import("./config.js");
   const dist = path.join(root, ".ferro/build");
   if (!existsSync(path.join(dist, "manifest.json"))) throw new Error('No build found. Run "npm run build" first.');
-  await loadConfig(root, "production");
+  // Settings were saved by the build. The config file may need build tools that are no longer installed.
+  loadEnvFiles(root, "production");
   const args = ["--dist", dist, "--node", process.execPath, "--worker", path.join(here, "worker.js")];
   if (port !== undefined) args.push("--port", String(port));
   if (host !== undefined) args.push("--host", host);
+  // Replaces this process with the server, which saves its memory and delivers stop signals directly.
+  // Not on Windows, and only in newer Node.js versions.
+  if (process.execve && process.platform !== "win32") {
+    const program = path.resolve(serverBinary());
+    process.chdir(root);
+    process.removeAllListeners("warning").on("warning", () => {}); // "execve is experimental"
+    process.execve(program, [program, ...args], process.env);
+  }
   const child = spawn(serverBinary(), args, { stdio: "inherit", cwd: root });
   // Ctrl+C reaches the child directly. Other signals must be passed on.
   process.on("SIGINT", () => {});

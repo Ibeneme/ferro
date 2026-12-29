@@ -1,4 +1,5 @@
 // The Vite plugin that understands app/, "use client" and server-only code.
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isCSSRequest } from "vite";
@@ -7,13 +8,14 @@ import { scanRoutes } from "./routes.js";
 export const ROUTES_ID = "virtual:ferro-routes";
 export const STYLES_ID = "virtual:ferro-styles:";
 const ORIGINAL = "?ferro-original";
+const ACTION_SOURCE = "?ferro-actions";
 const here = path.dirname(fileURLToPath(import.meta.url)).replaceAll("\\", "/");
 
 export const cleanId = (id) => id.replace(/[?#].*$/, "");
 export const relative = (root, file) => path.posix.relative(root, cleanId(file).replaceAll("\\", "/"));
 
 /** Source of the module that lists every route and how to import its files. */
-function routesModule(root, { routes, root: rootFiles }) {
+function routesModule(root, { routes, root: rootFiles, sockets }) {
   const lazy = (file) => (file ? `() => import(${JSON.stringify(file)})` : "undefined");
   const name = (file) => JSON.stringify(relative(root, file));
   const boundary = (b) => (b ? `{ file: ${name(b.file)}, layouts: ${b.layouts}, load: ${lazy(b.file)} }` : "undefined");
@@ -25,7 +27,9 @@ function routesModule(root, { routes, root: rootFiles }) {
     middleware: [${r.middleware.map(lazy)}], middlewareFiles: [${r.middleware.map(name)}],
     loading: ${lazy(r.loading)}, error: ${boundary(r.error)}, notFound: ${boundary(r.notFound)},
   }`;
-  return `export default { routes: [${routes.map(entry)}], root: ${entry(rootFiles)} };`;
+  return `export default { routes: [${routes.map(entry)}], root: ${entry(rootFiles)}, sockets: [${sockets.map(
+    (s) => `{ id: ${JSON.stringify(s.id)}, file: ${name(s.file)}, segments: ${JSON.stringify(s.segments)}, load: ${lazy(s.file)} }`,
+  )}] };`;
 }
 
 function exportedNames(ast) {
@@ -49,6 +53,12 @@ function exportedNames(ast) {
   }
   return [...names];
 }
+
+const hasDirective = (ast, text) =>
+  ast.body.some((n) => n.directive === text || (n.type === "ExpressionStatement" && n.expression.value === text));
+
+/** Exported names can be reserved words, such as "delete", so they get another name inside the file. */
+const reexport = (name, value) => (name === "default" ? `export default ${value};` : `const e_${name} = ${value};\nexport { e_${name} as ${name} };`);
 
 const usesBrowserFeatures = (code) =>
   /\b(useState|useEffect|useReducer|useLayoutEffect)\s*\(/.exec(code)?.[1] ?? /\b(on(?:Click|Change|Submit|Input|KeyDown))["']?\s*[:=]/.exec(code)?.[1];
@@ -133,6 +143,28 @@ export function ferro({ root, state }) {
     transform(code, id) {
       const file = cleanId(id);
       if (!/\.[cm]?[jt]sx?$/.test(file)) return;
+      if (code.includes("use server") && !id.includes(ACTION_SOURCE) && !file.includes("node_modules")) {
+        const ast = this.parse(code);
+        if (hasDirective(ast, "use server")) {
+          const names = exportedNames(ast);
+          if (!names) this.error(`${relative(root, id)}: a "use server" file cannot use "export *". List the exports by name.`);
+          const from = relative(root, file);
+          const hash = createHash("sha256").update(from).digest("hex").slice(0, 16);
+          const lines = names.map((name) => {
+            const id = JSON.stringify(`${hash}/${name}`);
+            const quoted = JSON.stringify(name);
+            return reexport(name, isServer(this) ? `action(original[${quoted}], ${id}, ${JSON.stringify(from)}, ${quoted})` : `callAction(${id})`);
+          });
+          // The browser gets only the calls, never the code of the file.
+          const imports = isServer(this)
+            ? `import { action } from "ferrojs/action";\nimport * as original from ${JSON.stringify(file + ACTION_SOURCE)};`
+            : `import { callAction } from "ferrojs/action-client";`;
+          return { code: `${imports}\n${lines.join("\n")}`, map: { mappings: "" } };
+        }
+        if (/\{\s*["']use server["']/.test(code)) {
+          this.error(`${relative(root, id)}: "use server" must be the first line of its own file, not inside a function.`);
+        }
+      }
       if (!isServer(this)) {
         const secret = !file.includes("node_modules") && !file.startsWith(here) && /\bprocess\.env\.(?!NODE_ENV\b)(\w+)/.exec(code)?.[1];
         if (secret) {
@@ -145,13 +177,12 @@ export function ferro({ root, state }) {
       }
       if (id.includes(ORIGINAL) || !code.includes("use client")) return;
       const ast = this.parse(code);
-      if (!ast.body.some((n) => n.directive === "use client" || (n.type === "ExpressionStatement" && n.expression.value === "use client"))) return;
+      if (!hasDirective(ast, "use client")) return;
       const names = exportedNames(ast);
       if (!names) this.error(`${relative(root, id)}: a "use client" file cannot use "export *". List the exports by name.`);
-      const exports = names.map((name, i) => {
-        const wrapped = `island(original[${JSON.stringify(name)}], ${JSON.stringify(relative(root, id))}, ${JSON.stringify(name)})`;
-        return name === "default" ? `export default ${wrapped};` : `const e${i} = ${wrapped};\nexport { e${i} as ${name} };`;
-      });
+      const exports = names.map((name) =>
+        reexport(name, `island(original[${JSON.stringify(name)}], ${JSON.stringify(relative(root, id))}, ${JSON.stringify(name)})`),
+      );
       return {
         code: `import { island } from "ferrojs/island";\nimport * as original from ${JSON.stringify(file + ORIGINAL)};\n${exports.join("\n")}`,
         map: { mappings: "" },
