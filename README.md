@@ -68,6 +68,10 @@ The package is called `ferrojs`. The npm package named `ferro` is unrelated.
 
 See [Work on FerroJS](docs/how-it-works.md#work-on-ferrojs). Bug reports and criticism are welcome in [issues](https://github.com/Ibeneme/ferro/issues). The design history is in the [proposal](docs/PROPOSAL.md) and the [original brief](docs/BRIEF.md).
 
+## Made by
+
+[Ibeneme](https://github.com/Ibeneme) at [Boring Thinkers](https://www.boringthinkers.com), a software engineering studio.
+
 ## License
 
 [MIT](LICENSE)
